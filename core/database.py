@@ -148,6 +148,10 @@ class DatabaseManager:
                     "ALTER TABLE providers "
                     "ADD COLUMN credential_id INTEGER REFERENCES credentials(id) ON DELETE SET NULL"
                 )
+            if "ttft_ms" not in provider_columns:
+                cursor.execute(
+                    "ALTER TABLE providers ADD COLUMN ttft_ms INTEGER"
+                )
             cursor.execute("""
                 CREATE INDEX IF NOT EXISTS idx_providers_credential_id 
                 ON providers(credential_id)

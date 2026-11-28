@@ -366,9 +366,14 @@ class SettingsTab(ctk.CTkFrame):
                     status_text = " [Cooldown]"
                 else:
                     status_text = ""
+                ttft_display = (
+                    f"{p.get('ttft_ms')}ms"
+                    if p.get("ttft_ms") is not None
+                    else "unavailable"
+                )
                 info = ctk.CTkLabel(
                     card, 
-                    text=f"{p['name']} | {p['model_name']} | total request {p['speed_score_ms']}ms | time-to-first-token {p.get('ttft_ms')}ms | {p['intelligence_tier']}{status_text}",
+                    text=f"{p['name']} | {p['model_name']} | total request {p['speed_score_ms']}ms | time-to-first-token {ttft_display} | {p['intelligence_tier']}{status_text}",
                     font=("Consolas", 12),
                     text_color=TEXT_BRIGHT if is_active else TEXT_MUTED,
                     anchor="w"

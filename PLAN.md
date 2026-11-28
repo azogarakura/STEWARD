@@ -117,7 +117,9 @@ body. The stored subject of `fafc45e3` is `Problem` rather than a `feat(daemon):
 Public history is not rewritten; the deviation is recorded here instead. C7 commit `883347bf`
 and its documentation closure use the required structured body. PATCH-M5 commits `78f85861`
 and `2fb8a972` also have bare subjects with no six-section body; the deviation is recorded
-here rather than rewriting published history.
+here rather than rewriting published history. TTFT commits `d2704c31` and `7413ccfd`
+likewise have bare subjects with no six-section body; the deviation is recorded here
+rather than rewriting published history.
 Additional commit-body deviation: `5c337317` and `638d6ffc` used a merged `Tests/Gates`
 section instead of six separate sections; their content is present, but the structure
 deviated. The subject of `638d6ffc` says "open dependency decision" while its body and PLAN
