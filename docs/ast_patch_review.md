@@ -586,3 +586,15 @@ These criteria derive from PLAN’s C3 acceptance line (`PLAN.md:309-317`) and t
 - **Formatting-library behavior:** `ast.unparse`, LibCST, and parso are evaluated as candidate technologies in this design; no claim is made that STEWARD currently depends on or uses them. No dependency file was read or changed in C3-R because dependency changes are forbidden for this batch.
 
 **Evidence gaps:** the authorized context did not include a C3 implementation, patch artifact format, content-edit journal entry, source-file replacement primitive, or C3 UI; therefore this review specifies required behavior but makes no claim that any of it exists today. Exact portable atomic-replacement behavior, AST anchor edge cases, and third-party library version behavior require focused implementation-batch research before code is written.
+
+---
+
+## Dated amendment — 2026-11-28 — PATCH-M1 multi-file semantics
+
+This amendment supplements, and does not replace, the review above.
+
+**Decision:** use **PREFLIGHT-ALL, then publish sequentially with rollback on failure**. The entire ordered target set is admitted, staged, hash-bound, and preflighted before the first target mutation. Publication then proceeds sequentially. If a publication fails, already-published targets are restored from hash-verified exact pre-images. A rollback outcome is recorded only after its image hash and restored target hash are verified. Any target whose publication or rollback outcome cannot be proven makes the set `uncertain` and blocks blind recovery.
+
+This option gives the set all-or-nothing intent without claiming that separate filesystem replacements are one atomic filesystem transaction. Option (a) was rejected because an early published file could remain applied. Option (b) was rejected because independently applied related edits could leave the workspace semantically inconsistent. Option (c) reuses the established whole-set preflight, write-ahead journal, and hash-guarded pre-image mechanisms while preserving an explicit uncertain state when recovery itself cannot be proven.
+
+**Stated limitation:** PATCH-M1 does not execute, import, lint, or test target content. It therefore cannot verify that edits across files are semantically consistent, including whether a renamed symbol was updated in every affected file. The system verifies exact bytes, hashes, diffs, admission, and recovery only; it does not claim cross-file semantic correctness.

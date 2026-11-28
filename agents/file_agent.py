@@ -416,6 +416,22 @@ Absolute paths supplied by the user or model never bypass this sandbox.
             return False
         return migrate_legacy_operation_log(self.OPERATION_LOG_PATH)
 
+    @staticmethod
+    def _is_recoverable_intent(entry: Dict[str, Any]) -> bool:
+        """Recognize only explicitly marked schema-v2 patch-set intents.
+
+        Generic and legacy intents intentionally become ``uncertain`` on load.
+        The marker is deliberately narrow so a shared journal cannot cause a
+        generic operation to be reinterpreted as a patch-set transaction.
+        """
+        version = entry.get("transaction_schema_version")
+        return (
+            entry.get("operation") == "content_edit_set"
+            and isinstance(version, int)
+            and not isinstance(version, bool)
+            and version == 2
+        )
+
     def _load_operation_log(self) -> List[Dict[str, Any]]:
         if os.path.exists(self.OPERATION_LOG_PATH):
             try:
@@ -431,10 +447,11 @@ Absolute paths supplied by the user or model never bypass this sandbox.
                             logger.warning("Assigned a unique ID to a duplicate operation-log entry.")
                         seen_ids.add(entry.get("id"))
                         if entry.get("state") == "intent":
-                            entry["state"] = "uncertain"
-                            entry["result"] = (
-                                "Interrupted or uncertain operation; manual reconciliation required."
-                            )
+                            if not self._is_recoverable_intent(entry):
+                                entry["state"] = "uncertain"
+                                entry["result"] = (
+                                    "Interrupted or uncertain operation; manual reconciliation required."
+                                )
                         transition = entry.get("transition")
                         if isinstance(transition, dict) and transition.get("state") == "intent":
                             entry["state"] = "uncertain"

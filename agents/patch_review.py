@@ -19,8 +19,10 @@ from agents.patch_applier import (
 )
 from agents.patch_engine import (
     PatchEngineError,
+    canonical_patch_set_hash,
     decode_patch_artifact,
     materialize_proposal,
+    materialize_proposal_set,
 )
 from core.database import APP_DATA_DIR
 
@@ -31,6 +33,7 @@ MAX_ARTIFACT_BYTES = 512 * 1024
 MAX_SOURCE_CONTEXT_CHARS = 16000
 MAX_INTENT_CHARS = 4000
 MAX_TARGETS = 1000
+MAX_SET_TARGETS = 5
 _TOOL_MARKERS = (
     '"tool_calls"', '"tool_call"', '"function_call"', '"recipient_name"',
 )
@@ -83,6 +86,15 @@ insert_after. The anchor must identify one existing function or class. Return
 only the requested relative path and structural edit intent."""
 
 
+SET_PROPOSAL_PROMPT = """You are Syntax, STEWARD's text-only patch-set proposer.
+Return one strict JSON object only. No Markdown, tools, filesystem access, or
+runtime actions. The exact schema is:
+{"files":[{"relative_path":"relative/path.py","edits":[{"op":"replace_node","anchor":{"node_kind":"FunctionDef","qualified_name":"Module.name","occurrence":0},"replacement":"replacement source text"}]}]}
+Return every requested relative path exactly once and in the requested order.
+Allowed ops are replace_node, insert_before, and insert_after. Each anchor must
+identify one existing function or class. Return only structural edit intent."""
+
+
 class PatchReviewManager:
     """Own proposal, immutable artifacts, C3 approval, apply, and recovery."""
 
@@ -126,7 +138,7 @@ class PatchReviewManager:
                 operation_log_path=self.operation_log_path,
                 backup_root=self.backup_root,
             )
-        except (PatchAdmissionError, OSError):
+        except (PatchAdmissionError, PatchRecoveryError, OSError):
             _refuse()
 
     def list_targets(self, workspace_root):
@@ -328,6 +340,188 @@ class PatchReviewManager:
             "diff_sha256": _sha256(diff_bytes),
         }
 
+    def propose_set(
+        self, workspace_root, relative_paths, intent, plan_id,
+        conversation_epoch=None, is_current=None, epoch=None,
+    ):
+        """Request and persist one ordered schema-v2 patch set."""
+        if conversation_epoch is None:
+            conversation_epoch = epoch
+        if not isinstance(intent, str) or not intent.strip():
+            _refuse()
+        if len(intent) > MAX_INTENT_CHARS:
+            _refuse()
+        if isinstance(conversation_epoch, bool) or not isinstance(conversation_epoch, int):
+            _refuse()
+        if not isinstance(plan_id, str) or not plan_id:
+            _refuse()
+        if (
+            not isinstance(relative_paths, (list, tuple))
+            or not 2 <= len(relative_paths) <= MAX_SET_TARGETS
+            or any(not isinstance(path, str) or not path for path in relative_paths)
+            or len(set(relative_paths)) != len(relative_paths)
+        ):
+            _refuse()
+        relative_paths = tuple(relative_paths)
+        with self._lock:
+            if self._pending is not None and self._approval is not None:
+                _refuse()
+            if (
+                self._conversation_epoch is not None
+                and conversation_epoch != self._conversation_epoch
+            ):
+                _refuse()
+            if is_current is not None and not is_current():
+                _refuse()
+        if not self.plan_agent.is_reviewed_plan(plan_id):
+            _refuse()
+        applier = self._applier(workspace_root)
+        source_map = {}
+        source_context = []
+        try:
+            for relative_path in relative_paths:
+                admitted = applier.admit_target(relative_path)
+                source_bytes = applier.read_target(admitted)
+                source_map[relative_path] = source_bytes
+                source_text = source_bytes.decode("utf-8", errors="strict")
+                context = source_text[:MAX_SOURCE_CONTEXT_CHARS]
+                if len(source_text) > MAX_SOURCE_CONTEXT_CHARS:
+                    context += "\n# SOURCE TRUNCATED FOR BOUNDED PROPOSAL"
+                source_context.append(
+                    f"relative_path: {relative_path}\nsource:\n{context}"
+                )
+        except (PatchAdmissionError, OSError, UnicodeDecodeError):
+            _refuse()
+        request = {
+            "agent_name": "Syntax",
+            "required_tier": "Tier 1",
+            "require_tools": False,
+            "messages": [
+                {"role": "system", "content": SET_PROPOSAL_PROMPT},
+                {
+                    "role": "user",
+                    "content": (
+                        f"relative_paths: {list(relative_paths)}\n"
+                        f"intent: {intent}\n" + "\n\n".join(source_context)
+                    ),
+                },
+            ],
+        }
+        try:
+            response = self.api_manager.route_request(**request)
+        except Exception:
+            _refuse()
+        if is_current is not None and not is_current():
+            _refuse()
+        try:
+            message = response["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError):
+            _refuse()
+        if not isinstance(message, dict) or message.get("tool_calls"):
+            _refuse()
+        content = message.get("content")
+        if not isinstance(content, str):
+            _refuse()
+        try:
+            proposal = _decode_json(content)
+        except (TypeError, ValueError, UnicodeError):
+            _refuse()
+        if not isinstance(proposal, dict) or not isinstance(proposal.get("files"), list):
+            _refuse()
+        proposed_paths = [
+            item.get("relative_path") if isinstance(item, dict) else None
+            for item in proposal["files"]
+        ]
+        if proposed_paths != list(relative_paths):
+            _refuse()
+        patch_id = str(uuid.uuid4())
+        created = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        try:
+            patch, encoded = materialize_proposal_set(
+                source_map, proposal, patch_id, plan_id,
+                applier.workspace.fingerprint, conversation_epoch, created,
+            )
+            staged = applier.stage_set(patch, encoded)
+        except (PatchApplyError, PatchEngineError, UnicodeError):
+            _refuse()
+        source_hashes = list(staged.source_hashes)
+        output_hashes = list(staged.output_hashes)
+        diff_hashes = list(staged.diff_hashes)
+        file_diffs = [item.unified_diff for item in staged.files]
+        set_hash = canonical_patch_set_hash(
+            patch, source_hashes, output_hashes, diff_hashes
+        )
+        artifact = {
+            "schema_version": 2,
+            "patch_id": patch_id,
+            "plan_id": plan_id,
+            "conversation_epoch": conversation_epoch,
+            "workspace_fingerprint": applier.workspace.fingerprint,
+            "relative_paths": list(relative_paths),
+            "source_hashes": source_hashes,
+            "output_hashes": output_hashes,
+            "diff_hashes": diff_hashes,
+            "set_hash": set_hash,
+            "unified_diff_base64": base64.b64encode(staged.unified_diff).decode("ascii"),
+            "file_diffs_base64": [
+                base64.b64encode(diff).decode("ascii") for diff in file_diffs
+            ],
+            "patch": patch,
+            "patch_base64": base64.b64encode(encoded).decode("ascii"),
+            "created_utc": created,
+        }
+        artifact_bytes = json.dumps(
+            artifact, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        if len(artifact_bytes) > MAX_ARTIFACT_BYTES:
+            _refuse()
+        artifact_sha256 = _sha256(artifact_bytes)
+        artifact_path = os.path.join(self.patches_dir, f"{patch_id}.json")
+        self._write_once(artifact_path, artifact_bytes)
+        if is_current is not None and not is_current():
+            _refuse()
+        with self._lock:
+            if is_current is not None and not is_current():
+                _refuse()
+            if self._approval is not None:
+                _refuse()
+            self._conversation_epoch = conversation_epoch
+            self._pending = {
+                "artifact_path": artifact_path,
+                "artifact_sha256": artifact_sha256,
+                "artifact": artifact,
+                "patch": patch,
+                "encoded_patch": encoded,
+                "diff_bytes": staged.unified_diff,
+                "diff_sha256": _sha256(staged.unified_diff),
+                "diff_hashes": diff_hashes,
+                "file_diffs": file_diffs,
+                "source_hashes": source_hashes,
+                "output_hashes": output_hashes,
+                "set_hash": set_hash,
+                "workspace_fingerprint": applier.workspace.fingerprint,
+                "plan_id": plan_id,
+                "conversation_epoch": conversation_epoch,
+                "workspace_root": os.path.abspath(workspace_root),
+                "staged": staged,
+            }
+        return {
+            "patch_id": patch_id,
+            "artifact_sha256": artifact_sha256,
+            "artifact_path": artifact_path,
+            "plan_id": plan_id,
+            "conversation_epoch": conversation_epoch,
+            "workspace_fingerprint": applier.workspace.fingerprint,
+            "relative_paths": list(relative_paths),
+            "source_hashes": source_hashes,
+            "output_hashes": output_hashes,
+            "diff_hashes": diff_hashes,
+            "set_hash": set_hash,
+            "diff_bytes": staged.unified_diff,
+            "diff_sha256": _sha256(staged.unified_diff),
+            "file_diffs": file_diffs,
+        }
+
     def _write_once(self, path, content):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
@@ -362,28 +556,16 @@ class PatchReviewManager:
         if artifact != pending["artifact"]:
             _refuse()
         expected = pending["artifact"]
-        if artifact.get("patch_id") != expected.get("patch_id"):
-            _refuse()
-        if artifact.get("plan_id") != expected.get("plan_id"):
-            _refuse()
-        if artifact.get("workspace_fingerprint") != expected.get("workspace_fingerprint"):
-            _refuse()
-        if artifact.get("relative_paths") != expected.get("relative_paths"):
-            _refuse()
-        if artifact.get("source_hashes") != pending["artifact"]["source_hashes"]:
-            _refuse()
-        if artifact.get("output_hashes") != pending["artifact"]["output_hashes"]:
-            _refuse()
-        if artifact.get("source_sha256") != pending["source_sha256"]:
-            _refuse()
-        if artifact.get("output_sha256") != pending["output_sha256"]:
-            _refuse()
-        if artifact.get("diff_sha256") != pending["diff_sha256"]:
+        for key in (
+            "schema_version", "patch_id", "plan_id", "workspace_fingerprint",
+            "relative_paths", "source_hashes", "output_hashes",
+        ):
+            if artifact.get(key) != expected.get(key):
+                _refuse()
+        if artifact.get("conversation_epoch") != pending["conversation_epoch"]:
             _refuse()
         try:
-            encoded = base64.b64decode(
-                artifact["patch_base64"], validate=True
-            )
+            encoded = base64.b64decode(artifact["patch_base64"], validate=True)
             diff_bytes = base64.b64decode(
                 artifact["unified_diff_base64"], validate=True
             )
@@ -393,6 +575,47 @@ class PatchReviewManager:
         if encoded != pending["encoded_patch"] or diff_bytes != pending["diff_bytes"]:
             _refuse()
         if decoded != pending["patch"]:
+            _refuse()
+        if artifact.get("schema_version") == 1:
+            if artifact.get("source_sha256") != pending["source_sha256"]:
+                _refuse()
+            if artifact.get("output_sha256") != pending["output_sha256"]:
+                _refuse()
+            if artifact.get("diff_sha256") != pending["diff_sha256"]:
+                _refuse()
+            return encoded, diff_bytes
+        if artifact.get("schema_version") != 2:
+            _refuse()
+        if artifact.get("diff_hashes") != pending["diff_hashes"]:
+            _refuse()
+        if artifact.get("set_hash") != pending["set_hash"]:
+            _refuse()
+        try:
+            file_diffs = [
+                base64.b64decode(value, validate=True)
+                for value in artifact["file_diffs_base64"]
+            ]
+        except (KeyError, ValueError, TypeError):
+            _refuse()
+        if file_diffs != pending["file_diffs"]:
+            _refuse()
+        if len(file_diffs) != len(pending["diff_hashes"]):
+            _refuse()
+        if any(
+            _sha256(diff) != diff_hash
+            for diff, diff_hash in zip(file_diffs, pending["diff_hashes"])
+        ):
+            _refuse()
+        try:
+            canonical_hash = canonical_patch_set_hash(
+                decoded,
+                pending["source_hashes"],
+                pending["output_hashes"],
+                pending["diff_hashes"],
+            )
+        except PatchEngineError:
+            _refuse()
+        if canonical_hash != pending["set_hash"]:
             _refuse()
         return encoded, diff_bytes
 
@@ -426,11 +649,16 @@ class PatchReviewManager:
                 applier = self._applier(pending["workspace_root"])
                 if applier.workspace.fingerprint != pending["workspace_fingerprint"]:
                     _refuse()
-                admitted = applier.admit_target(pending["artifact"]["relative_paths"][0])
-                with open(admitted.canonical_path, "rb") as handle:
-                    source_bytes = handle.read()
-                if _sha256(source_bytes) != pending["source_sha256"]:
+                paths = pending["artifact"]["relative_paths"]
+                source_hashes = pending["artifact"]["source_hashes"]
+                if len(paths) != len(source_hashes):
                     _refuse()
+                for relative_path, expected_hash in zip(paths, source_hashes):
+                    admitted = applier.admit_target(relative_path)
+                    with open(admitted.canonical_path, "rb") as handle:
+                        source_bytes = handle.read()
+                    if _sha256(source_bytes) != expected_hash:
+                        _refuse()
             except (OSError, PatchAdmissionError):
                 _refuse()
             approval_id = secrets.token_urlsafe(32)
@@ -451,6 +679,11 @@ class PatchReviewManager:
                 "conversation_epoch": conversation_epoch,
                 "consumed": False,
             }
+            if pending["artifact"]["schema_version"] == 2:
+                self._approval["diff_hashes"] = list(
+                    pending["artifact"]["diff_hashes"]
+                )
+                self._approval["set_hash"] = pending["artifact"]["set_hash"]
             return copy.deepcopy(self._approval)
 
     def decline(self, patch_id=None, epoch=None):
@@ -499,6 +732,13 @@ class PatchReviewManager:
                 _refuse()
             if approval["diff_sha256"] != pending["diff_sha256"]:
                 _refuse()
+            if pending["artifact"]["schema_version"] == 2:
+                if approval.get("set_hash") != pending.get("set_hash"):
+                    _refuse()
+                if approval.get("diff_hashes") != pending["artifact"].get(
+                    "diff_hashes", []
+                ):
+                    _refuse()
             if not self.plan_agent.is_reviewed_plan(approval["plan_id"]):
                 _refuse()
             encoded, diff_bytes = self._verify_artifact(pending)
@@ -548,29 +788,85 @@ class PatchReviewManager:
             applier = self._applier(workspace_root)
             if applier.workspace.fingerprint != approval["workspace_fingerprint"]:
                 _refuse()
-            target = applier.admit_target(pending["artifact"]["relative_paths"][0])
-            try:
-                with open(target.canonical_path, "rb") as handle:
-                    source_bytes = handle.read()
-            except OSError:
+            paths = pending["artifact"]["relative_paths"]
+            source_hashes = approval["source_hashes"]
+            output_hashes = approval["output_hashes"]
+            if len(paths) != len(source_hashes) or len(paths) != len(output_hashes):
                 _refuse()
-            if _sha256(source_bytes) != approval["source_hashes"][0]:
-                _refuse()
+            if pending["artifact"]["schema_version"] == 1:
+                # Preserve schema-v1 refusal behavior for a source that changed
+                # after approval. Schema-v2 publication is classified by the
+                # transactional applier so the caller receives a truthful
+                # failed/uncertain outcome instead of an ambiguous refusal.
+                try:
+                    for relative_path, expected_hash in zip(paths, source_hashes):
+                        target = applier.admit_target(relative_path)
+                        with open(target.canonical_path, "rb") as handle:
+                            source_bytes = handle.read()
+                        if _sha256(source_bytes) != expected_hash:
+                            _refuse()
+                except (OSError, PatchAdmissionError):
+                    _refuse()
             try:
-                result = applier.apply_patch(
-                    pending["patch"],
-                    encoded,
-                    expected_output_sha256=approval["output_hashes"][0],
-                    expected_unified_diff=pending["diff_bytes"],
-                    completion_callback=lambda entry, value, metadata=None: (
-                        self._complete_mutation(applier, entry, value, metadata)
-                    ),
-                )
+                if pending["artifact"]["schema_version"] == 2:
+                    result = applier.apply_patch_set(
+                        pending["patch"],
+                        encoded,
+                        expected_source_hashes=source_hashes,
+                        expected_output_hashes=output_hashes,
+                        expected_unified_diff=pending["diff_bytes"],
+                        expected_set_hash=approval["set_hash"],
+                        completion_callback=lambda entry, value, metadata=None: (
+                            self._complete_mutation(applier, entry, value, metadata)
+                        ),
+                    )
+                else:
+                    result = applier.apply_patch(
+                        pending["patch"],
+                        encoded,
+                        expected_output_sha256=approval["output_hashes"][0],
+                        expected_unified_diff=pending["diff_bytes"],
+                        completion_callback=lambda entry, value, metadata=None: (
+                            self._complete_mutation(applier, entry, value, metadata)
+                        ),
+                    )
             except (PatchApplyError, PatchAdmissionError):
                 with self._lock:
                     self._pending = None
                     self._approval = None
                 _refuse()
+            if pending["artifact"]["schema_version"] == 2:
+                if result.state not in ("committed", "failed", "uncertain"):
+                    _refuse()
+                if result.state == "committed":
+                    if tuple(result.output_hashes) != tuple(output_hashes):
+                        _refuse()
+                elif tuple(result.source_hashes) != tuple(source_hashes):
+                    _refuse()
+                with self._lock:
+                    self._pending = None
+                    self._approval = None
+                response = {
+                    "state": result.state,
+                    "operation_id": result.operation_id,
+                    "relative_paths": list(result.relative_paths),
+                    "source_hashes": list(result.source_hashes),
+                    "output_hashes": list(result.output_hashes),
+                    "backup_reference": result.backup_reference,
+                    "set_hash": result.set_hash,
+                }
+                if result.state == "uncertain":
+                    response["guidance"] = (
+                        "Approved bytes may have been applied. Verify every current "
+                        "file hash against source_hashes and output_hashes. The backup "
+                        "path is the only supported recovery evidence."
+                    )
+                elif result.state == "failed":
+                    response["guidance"] = (
+                        "Set publication failed and every published target was "
+                        "restored to its source hash; no target remains approved."
+                    )
+                return response
             if result.state == "committed":
                 if result.post_sha256 != approval["output_hashes"][0]:
                     _refuse()
@@ -664,6 +960,7 @@ class PatchReviewManager:
 
     # Stable public names used by the GUI and acceptance contract.
     propose_patch = propose
+    propose_patch_set = propose_set
     approve_patch = approve
     decline_patch = decline
     invalidate_pending_patch = invalidate
