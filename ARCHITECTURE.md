@@ -29,12 +29,12 @@ scheduled scanner handles recurring file categorization with the same scope cont
 - `agents/chroma_lifecycle.py` shared persistent-client close/finalization boundary used by RAG and code-index agents
 - `agents/coding_agent.py`  Syntax: provider-backed generation/debug/refactoring/review/explanation; text-only, no tools/files/processes
 - `agents/plan_agent.py`   PlanAgent: strict Cortex blueprint validation, immutable app-owned plan artifacts, single-use ID-bound review gate, separate text-only Syntax elaboration (C2: `1c66ecb9`)
-- `agents/patch_engine.py` C3-I1 pure patch staging: strict one-file artifact/schema validation, definition AST anchors, byte-preserving replace/insert splicing, deterministic diff, and outside-edit byte proof; no I/O, mutation, approval, persistence, or execution
-- `agents/patch_applier.py` C3-I2 admitted content replacement: one-file workspace/target admission, proof/source revalidation, durable journal transitions, exact backups, and hash-guarded undo/redo
-- `agents/patch_review.py` C3-I3 review facade: provider proposal, immutable exact-diff artifact, epoch/workspace/hash-bound single-use approval, guarded apply, and fail-closed lifecycle invalidation
+- `agents/patch_engine.py` C3 patch staging: strict schema-v1 single-file and schema-v2 ordered 2–5-file artifact validation, definition AST anchors, byte-preserving replace/insert splicing, deterministic per-file/aggregate diffs, and outside-edit byte proof; no I/O, mutation, approval, persistence, or execution
+- `agents/patch_applier.py` C3 admitted content replacement: workspace/target admission, proof/source revalidation, durable journal transitions, exact backups, schema-v2 ordered set publication with reverse-order compensation and conservative crash reconciliation
+- `agents/patch_review.py` C3 review facade: provider proposal, immutable single-file or ordered multi-file exact-diff artifact, epoch/workspace/hash/set-bound single-use approval, guarded apply, and fail-closed lifecycle invalidation
 - `agents/healing_controller.py` C4-I1 pure iteration controller: bounded self-healing loop over INJECTED executor/journal/cancellation/proposal interfaces; structural hard iteration bound, write-ahead intent/outcome/terminal journal ordering, deterministic bounded+redacted observations, and truthful termination states. It performs NO execution (no process, shell, or dynamic-code surface), cannot apply patches, and reaches C3 only through a proposal request
 - `agents/mcp_resource_core.py` D1-I1 pure MCP resource admission core: standard-library-only, transport-agnostic admission/read boundary for one explicitly selected identity-pinned remote resource server; HTTPS/effective-origin pinning, explicit resource allowlisting, SHA-256 snapshot re-verification, byte bounds, deterministic redaction/truncation, typed refusals, single-admission revocation, and immutable external-only result containers. It imports no MCP SDK and performs no network, filesystem, subprocess, dynamic-code, JSON-RPC, GUI, tool, or local mutation operation
-- `gui/patch_review_dialog.py` C3-I3 workspace/target picker, exact-diff preview, explicit approval/apply, truthful recovery states, and one bounded daemon-worker slot with epoch/closed-guarded UI marshaling
+- `gui/patch_review_dialog.py` C3 workspace/ordered-target picker (one file or 2–5 files), per-file exact-diff preview, explicit approval/apply, truthful set recovery states, and one bounded daemon-worker slot with epoch/closed-guarded UI marshaling
 - `agent/content_replace.py` C3-I2 atomic overwrite primitive: same-directory verified staging plus `os.replace`, with regular-file, same-directory, and pre/post hash guards
 - `agent/tools.py`       filesystem helper implementations; `tool_functions` includes legacy mutation helpers, while the active FileAgent dispatch allowlist is derived from its own schema; duplicate hashing has per-file and cumulative read budgets
 - `agent/bulk_deletion_core.py` BULK-1 read-only bulk-cleanup preparation: canonical sandboxed enumeration, link exclusion, traversal bounds, deterministic temporary-file/empty-directory sets, immutable exact-set binding, and typed whole-set re-verification
@@ -77,10 +77,11 @@ C3-I2 admitted replacement: explicit workspace + one `.py`
   identity/hash checks -> durable journal intent -> exact app-owned pre/post backup ->
   same-directory hash-checked staging -> `os.replace` -> durable completion. Undo/redo is
   journal-locked and hash-guarded. This path never executes, imports, lints, or tests the target.
-C3-I3 user-integrated review: Chat **Patch Review** -> latest reviewed plan ID + explicit
-  workspace/target -> Tk-thread input snapshot -> one bounded daemon worker -> existing manager
-  proposal -> C3-I1/C3-I2 staging -> immutable write-once exact-diff artifact ->
-  epoch/workspace/source/output/artifact-bound single-use approval -> journal-locked C3-I2 apply.
+C3 user-integrated review: Chat **Patch Review** -> latest reviewed plan ID + explicit
+  workspace/ordered target set -> Tk-thread input snapshot -> one bounded daemon worker ->
+  existing manager set proposal -> C3 staging -> immutable write-once per-file exact-diff
+  artifact -> epoch/workspace/source/output/artifact/set-bound single-use approval ->
+  journal-locked transactional apply.
   Worker results return through ChatTab's epoch-aware scheduler. One apply runs at a time;
   captured-input controls are disabled during work and restored on completion/refusal/failure.
   Closing the dialog or clearing chat invalidates the proposal/approval and closes the dialog;

@@ -186,9 +186,12 @@ confirmation and a verified database/key/operation-log backup set.
 ## Known limitations
 - Screen-aware desktop automation, voice control, and phone/remote control remain outside declared scope. Their retired persona and routing surfaces have been removed; such requests are refused as out of scope rather than delegated.
 - Syntax produces suggestions as text; it does not edit files, run code, or apply patches.
-- Patch Review applies only one explicitly selected Python file in an explicitly selected
-  workspace, never executes or tests the target, and does not yet support multi-file patches,
-  deletion edits, lint/run loops, or automatic self-healing.
+- Patch Review applies one explicitly selected Python file or an ordered set of 2–5 explicitly
+  selected Python files in an explicitly selected workspace. It never executes or tests the
+  targets, and does not support deletion edits, lint/run loops, or automatic self-healing.
+  A set is proposed, reviewed as per-file exact diffs, approved once, and applied with
+  transactional whole-set journaling; a truthful failed or uncertain state is shown instead of
+  claiming completion.
 - Self-healing is not user-integrated. Only a pure, bounded iteration controller exists
   (`agents/healing_controller.py`): it has no executor, no sandbox, no GUI wiring, no process
   or shell surface, and it cannot apply patches — it can only request that a proposal enter

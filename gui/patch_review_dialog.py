@@ -48,6 +48,7 @@ class PatchReviewDialog(ctk.CTkToplevel):
         self.last_result = None
         self.workspace_root = None
         self.targets = []
+        self.selected_targets = []
         self.title("Patch Review")
         self.geometry("980x700")
         self.minsize(800, 560)
@@ -78,6 +79,17 @@ class PatchReviewDialog(ctk.CTkToplevel):
             selection, variable=self.target_var, values=["No targets"]
         )
         self.targets_menu.grid(row=0, column=2, sticky="ew")
+        self.target_selection = ctk.CTkFrame(self, fg_color="transparent")
+        self.target_selection.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 4))
+        self.target_selection_label = ctk.CTkLabel(
+            self.target_selection, text="Targets (ordered)"
+        )
+        self.target_selection_label.pack(side="left", padx=(0, 8))
+        self.targets_entry = ctk.CTkEntry(
+            self.target_selection,
+            placeholder_text="Select 2–5 admitted targets",
+        )
+        self.targets_entry.pack(side="left", fill="x", expand=True)
         self.intent_entry = ctk.CTkEntry(
             self, placeholder_text="Describe one bounded structural change"
         )
@@ -178,6 +190,7 @@ class PatchReviewDialog(ctk.CTkToplevel):
         self.choose_workspace_button.configure(state="normal")
         self.workspace_entry.configure(state="normal")
         self.targets_menu.configure(state="normal")
+        self.targets_entry.configure(state="normal")
         self.intent_entry.configure(state="normal")
 
     def _disable_request_inputs(self):
@@ -225,6 +238,7 @@ class PatchReviewDialog(ctk.CTkToplevel):
             button.configure(state="disabled")
         self.workspace_entry.configure(state="disabled")
         self.targets_menu.configure(state="disabled")
+        self.targets_entry.configure(state="disabled")
         self.intent_entry.configure(state="disabled")
 
     def _set_status(self, state, detail):
@@ -239,14 +253,42 @@ class PatchReviewDialog(ctk.CTkToplevel):
         self.diff_text.insert("1.0", text)
         self.diff_text.configure(state="disabled")
 
+    def _selected_relative_paths(self):
+        """Return explicitly ordered, admitted workspace-relative targets."""
+        raw = self.targets_entry.get().strip()
+        paths = [item.strip() for item in raw.split(",") if item.strip()]
+        if not paths or len(paths) > 5 or len(set(paths)) != len(paths):
+            return []
+        if any(path not in self.targets for path in paths):
+            return []
+        return paths
+
+    def _show_ordered_diffs(self, preview):
+        """Render each selected file's exact diff in application order."""
+        if "file_diffs" not in preview:
+            self._show_diff(preview["diff_bytes"])
+            return
+        parts = []
+        for relative_path, diff in zip(
+            preview["relative_paths"], preview["file_diffs"]
+        ):
+            text = diff.decode("utf-8", errors="replace")
+            parts.append(f"### {relative_path}\n{text.rstrip()}\n")
+        self._show_diff(("\n".join(parts)).encode("utf-8"))
+
     def _propose(self):
-        if not self._current() or not self.workspace_root or not self.target_var.get():
-            self._set_status("refused", "Select a current workspace and admitted target.")
+        if not self._current() or not self.workspace_root:
+            self._set_status("refused", "Select a current workspace and admitted targets.")
+            return
+        relative_paths = self._selected_relative_paths()
+        if not relative_paths:
+            self._set_status(
+                "refused", "Select 1–5 unique admitted targets in application order."
+            )
             return
         if self._request_in_flight:
             return
         workspace_root = self.workspace_root
-        relative_path = self.target_var.get()
         intent = self.intent_entry.get()
         self._request_in_flight = True
         self._propose_in_flight = True
@@ -257,11 +299,20 @@ class PatchReviewDialog(ctk.CTkToplevel):
         self.cancel_button.configure(state="disabled")
 
         def operation():
-            return self.manager.propose_patch(
-                plan_id=self.plan_id,
+            if len(relative_paths) == 1:
+                return self.manager.propose_patch(
+                    plan_id=self.plan_id,
+                    workspace_root=workspace_root,
+                    relative_path=relative_paths[0],
+                    intent=intent,
+                    epoch=self.epoch,
+                    is_current=self._current,
+                )
+            return self.manager.propose_patch_set(
                 workspace_root=workspace_root,
-                relative_path=relative_path,
+                relative_paths=relative_paths,
                 intent=intent,
+                plan_id=self.plan_id,
                 epoch=self.epoch,
                 is_current=self._current,
             )
@@ -271,15 +322,21 @@ class PatchReviewDialog(ctk.CTkToplevel):
             self._request_in_flight = False
             self.preview = preview
             self._restore_proposal_controls()
-            self._show_diff(preview["diff_bytes"])
+            self._show_ordered_diffs(preview)
             self.approve_button.configure(state="normal")
             self.decline_button.configure(state="normal")
             self.cancel_button.configure(state="normal")
-            self._set_status(
-                "preview ready",
-                f"{preview['patch_id']} — source {preview['source_sha256']} "
-                f"output {preview['output_sha256']}",
-            )
+            if "set_hash" in preview:
+                detail = (
+                    f"{preview['patch_id']} — {len(preview['relative_paths'])} files "
+                    f"in order — set {preview['set_hash']}"
+                )
+            else:
+                detail = (
+                    f"{preview['patch_id']} — source {preview['source_sha256']} "
+                    f"output {preview['output_sha256']}"
+                )
+            self._set_status("preview ready", detail)
 
         def refused(_exc):
             self._propose_in_flight = False
@@ -376,22 +433,42 @@ class PatchReviewDialog(ctk.CTkToplevel):
             self.apply_button.configure(state="disabled")
             if result["state"] == "uncertain":
                 self._disable_all_actions()
-                self._set_status(
-                    "uncertain",
-                    f"source {result['source_sha256']} output {result['output_sha256']} "
-                    f"backup {result['backup_reference']}. {result['guidance']}",
-                )
+                if "set_hash" in result:
+                    detail = (
+                        f"set {result['set_hash']} backup {result['backup_reference']}. "
+                        f"{result['guidance']}"
+                    )
+                else:
+                    detail = (
+                        f"source {result['source_sha256']} output "
+                        f"{result['output_sha256']} backup {result['backup_reference']}. "
+                        f"{result['guidance']}"
+                    )
+                self._set_status("uncertain", detail)
+                return
+            if result["state"] == "failed":
+                self._disable_all_actions()
+                self._set_status("failed", result["guidance"])
                 return
             self.approve_button.configure(state="disabled")
             self.decline_button.configure(state="disabled")
             self.cancel_button.configure(state="disabled")
             self._restore_proposal_controls()
-            self.undo_button.configure(state="normal")
-            self.redo_button.configure(state="normal")
-            self._set_status(
-                "completed",
-                f"output {result['output_sha256']} backup {result['backup_reference']}",
-            )
+            if "set_hash" in result:
+                self.undo_button.configure(state="disabled")
+                self.redo_button.configure(state="disabled")
+                detail = (
+                    f"{len(result['relative_paths'])} files applied — set "
+                    f"{result['set_hash']} backup {result['backup_reference']}"
+                )
+            else:
+                self.undo_button.configure(state="normal")
+                self.redo_button.configure(state="normal")
+                detail = (
+                    f"output {result['output_sha256']} "
+                    f"backup {result['backup_reference']}"
+                )
+            self._set_status("completed", detail)
 
         def refused(_exc):
             self._apply_in_flight = False

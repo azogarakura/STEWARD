@@ -651,6 +651,7 @@ class RecoveryAndGuiTests(PatchReviewTestCase):
                     "redo_button",
                     "workspace_entry",
                     "targets_menu",
+                    "targets_entry",
                     "intent_entry",
                 )
                 for name in action_names:

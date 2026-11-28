@@ -22,16 +22,22 @@ class BlockingManager:
         self.cancel_calls = []
         self.invalidate_calls = 0
 
-    def propose_patch(self, **kwargs):
+    def propose_patch_set(self, **kwargs):
         self.propose_calls += 1
         self.propose_thread = threading.current_thread()
         self.propose_started.set()
         self.propose_release.wait(3)
         return {
             "patch_id": "patch-1",
+            "relative_paths": ["sample.py", "other.py"],
+            "file_diffs": [
+                b"--- a/sample.py\n+++ b/sample.py\n",
+                b"--- a/other.py\n+++ b/other.py\n",
+            ],
             "diff_bytes": b"--- a/sample.py\n+++ b/sample.py\n",
             "source_sha256": "source-hash",
             "output_sha256": "output-hash",
+            "set_hash": "set-hash",
         }
 
     def apply_patch(self, approval_id, epoch):
@@ -40,9 +46,11 @@ class BlockingManager:
         self.apply_started.set()
         self.apply_release.wait(3)
         return {
-            "state": "completed",
-            "source_sha256": "source-hash",
-            "output_sha256": "output-hash",
+            "state": "committed",
+            "relative_paths": ["sample.py", "other.py"],
+            "source_hashes": ["source-hash", "source-hash-2"],
+            "output_hashes": ["output-hash", "output-hash-2"],
+            "set_hash": "set-hash",
             "backup_reference": "backup-1",
         }
 
@@ -78,7 +86,7 @@ class PatchReviewWorkerTests(unittest.TestCase):
         dialog.approval = None
         dialog.last_result = None
         dialog.workspace_root = "C:\\workspace"
-        dialog.targets = ["sample.py"]
+        dialog.targets = ["sample.py", "other.py"]
         dialog.target_var = mock.Mock()
         dialog.target_var.get.return_value = "sample.py"
         dialog.workspace_var = mock.Mock()
@@ -97,8 +105,10 @@ class PatchReviewWorkerTests(unittest.TestCase):
             "redo_button",
             "workspace_entry",
             "targets_menu",
+            "targets_entry",
         ):
             setattr(dialog, name, mock.Mock())
+        dialog.targets_entry.get.return_value = "sample.py, other.py"
         dialog._closed = False
         dialog._request_in_flight = False
         dialog._propose_in_flight = False
@@ -133,6 +143,70 @@ class PatchReviewWorkerTests(unittest.TestCase):
             dialog.live_feed.events[-1],
         )
 
+    def test_set_proposal_preserves_selected_order_and_epoch(self):
+        manager = mock.Mock()
+        calls = []
+
+        def propose(**kwargs):
+            calls.append(kwargs)
+            return {
+                "patch_id": "patch-1",
+                "relative_paths": ["other.py", "sample.py"],
+                "file_diffs": [b"--- other\n", b"--- sample\n"],
+                "set_hash": "set-hash",
+            }
+
+        manager.propose_patch_set.side_effect = propose
+        dialog, scheduled, scheduled_event = self.make_dialog(manager)
+        dialog.targets_entry.get.return_value = "other.py, sample.py"
+
+        dialog._propose()
+
+        self.assertTrue(scheduled_event.wait(1))
+        scheduled[0][0]()
+        self.assertEqual(
+            ["other.py", "sample.py"], calls[0]["relative_paths"]
+        )
+        self.assertEqual(7, calls[0]["epoch"])
+        inserted = dialog.diff_text.insert.call_args.args[1]
+        self.assertLess(inserted.index("other.py"), inserted.index("sample.py"))
+
+    def test_single_target_preserves_legacy_single_file_api(self):
+        manager = mock.Mock()
+        calls = []
+
+        def propose(**kwargs):
+            calls.append(kwargs)
+            return {
+                "patch_id": "patch-1",
+                "diff_bytes": b"--- a/sample.py\n",
+                "source_sha256": "source-hash",
+                "output_sha256": "output-hash",
+            }
+
+        manager.propose_patch.side_effect = propose
+        dialog, scheduled, scheduled_event = self.make_dialog(manager)
+        dialog.targets_entry.get.return_value = "sample.py"
+
+        dialog._propose()
+
+        self.assertTrue(scheduled_event.wait(1))
+        scheduled[0][0]()
+        manager.propose_patch_set.assert_not_called()
+        self.assertEqual("sample.py", calls[0]["relative_path"])
+
+    def test_invalid_set_targets_are_refused_without_provider_call(self):
+        manager = mock.Mock()
+        dialog, scheduled, scheduled_event = self.make_dialog(manager)
+        dialog.targets_entry.get.return_value = ""
+
+        dialog._propose()
+
+        manager.propose_patch_set.assert_not_called()
+        self.assertEqual(
+            ("Patch", "refused", mock.ANY), dialog.live_feed.events[-1]
+        )
+
     def test_apply_runs_off_main_and_marshals_all_result_updates(self):
         manager = BlockingManager()
         dialog, scheduled, scheduled_event = self.make_dialog(manager)
@@ -149,7 +223,7 @@ class PatchReviewWorkerTests(unittest.TestCase):
         self.assertTrue(scheduled_event.wait(1))
         scheduled[0][0]()
 
-        self.assertEqual("completed", dialog.last_result["state"])
+        self.assertEqual("committed", dialog.last_result["state"])
         self.assertEqual(
             ("Patch", "completed", mock.ANY),
             dialog.live_feed.events[-1],
@@ -276,7 +350,7 @@ class PatchReviewWorkerTests(unittest.TestCase):
             thread_ids.append(threading.current_thread())
             raise PatchRefusal("refused")
 
-        manager.propose_patch.side_effect = refuse
+        manager.propose_patch_set.side_effect = refuse
         dialog, scheduled, scheduled_event = self.make_dialog(manager)
 
         dialog._propose()
@@ -290,6 +364,29 @@ class PatchReviewWorkerTests(unittest.TestCase):
             ("Patch", "refused", "Patch request was refused."),
             dialog.live_feed.events[-1],
         )
+
+    def test_failed_set_apply_reports_truthful_failure_without_undo(self):
+        manager = mock.Mock()
+        manager.apply_patch.return_value = {
+            "state": "failed",
+            "relative_paths": ["sample.py", "other.py"],
+            "set_hash": "set-hash",
+            "backup_reference": "backup-1",
+            "guidance": "Every published target was restored to its source hash.",
+        }
+        dialog, scheduled, scheduled_event = self.make_dialog(manager)
+        dialog.preview = {"patch_id": "patch-1"}
+        dialog.approval = {"approval_id": "approval-1"}
+
+        dialog._apply()
+
+        self.assertTrue(scheduled_event.wait(1))
+        scheduled[0][0]()
+        self.assertEqual(
+            ("Patch", "failed", mock.ANY), dialog.live_feed.events[-1]
+        )
+        dialog.undo_button.configure.assert_called_with(state="disabled")
+        dialog.redo_button.configure.assert_called_with(state="disabled")
 
     def test_apply_failure_restores_terminal_control_state(self):
         manager = mock.Mock()
