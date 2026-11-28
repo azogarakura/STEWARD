@@ -936,7 +936,7 @@ class PatchApplier(FileAgent):
             raise PatchRecoveryError("Recovery backup directory is unavailable")
         return canonical
 
-    def _verify_recovery_backup(self, entry, records, indexes):
+    def _verify_recovery_backup(self, entry, records, indexes, verify_post=False):
         """Verify one backup image for every selected target without mutation."""
         backup = self._recovery_backup_directory(entry)
         for index in indexes:
@@ -953,6 +953,18 @@ class PatchApplier(FileAgent):
                 raise PatchRecoveryError(
                     "Recovery backup hash verification failed"
                 )
+            if verify_post:
+                post_path = os.path.join(
+                    backup, f"file_{index:02d}", "post_image.bin"
+                )
+                if _is_reparse(item_dir) or _is_reparse(post_path):
+                    raise PatchRecoveryError("Recovery backup contains a link")
+                with open(post_path, "rb") as handle:
+                    post_image = handle.read()
+                if _sha256(post_image) != record["post_sha256"]:
+                    raise PatchRecoveryError(
+                        "Recovery backup post-image hash verification failed"
+                    )
         return backup
 
     def _rollback_recovered_set(self, entry, records, observations, published, states):
@@ -1146,7 +1158,9 @@ class PatchApplier(FileAgent):
             )
         elif published and len(published) == len(states):
             try:
-                self._verify_recovery_backup(entry, records, published)
+                self._verify_recovery_backup(
+                    entry, records, published, verify_post=True
+                )
             except Exception:
                 self._persist_recovery_states_locked(
                     entry,
@@ -1157,6 +1171,28 @@ class PatchApplier(FileAgent):
                     entry,
                     "uncertain",
                     "Interrupted patch-set was published but its backup is invalid.",
+                )
+                return
+            identity_valid = True
+            for index, record in enumerate(records):
+                observation = self._observe_recovery_target(
+                    record["relative_path"]
+                )
+                recovered_identity = observations[index]
+                if (
+                    observation is None
+                    or recovered_identity is None
+                    or observation.device != recovered_identity.device
+                    or observation.inode != recovered_identity.inode
+                    or observation.sha256 != record["post_sha256"]
+                ):
+                    identity_valid = False
+                    break
+            if not identity_valid:
+                self._persist_recovery_terminal_locked(
+                    entry,
+                    "uncertain",
+                    "Interrupted patch-set was published but a target identity changed.",
                 )
                 return
             self._persist_recovery_terminal_locked(
@@ -1204,18 +1240,37 @@ class PatchApplier(FileAgent):
     def _rollback_set(self, entry, admitted_targets, published, backup, metadata):
         """Restore published targets in reverse order using verified pre-images."""
         uncertain = False
+        published_observations = {}
+        for index in published:
+            relative_path = metadata["relative_paths"][index]
+            published_observations[index] = self._observe_recovery_target(
+                relative_path
+            )
         for index in reversed(published):
             pre_hash = metadata["source_hashes"][index]
             post_hash = metadata["output_hashes"][index]
             pre_path = os.path.join(backup, f"file_{index:02d}", "pre_image.bin")
             try:
+                item_dir = os.path.dirname(pre_path)
+                if _is_reparse(item_dir) or _is_reparse(pre_path):
+                    raise OSError("Set pre-image backup contains a link")
                 with open(pre_path, "rb") as handle:
                     pre_image = handle.read()
                 if _sha256(pre_image) != pre_hash:
                     raise OSError("Set pre-image backup hash verification failed")
                 target = admitted_targets[index].canonical_path
-                if self._observed_hash(target) != post_hash:
-                    raise OSError("Set target no longer matches its applied image")
+                current = self._observe_recovery_target(
+                    metadata["relative_paths"][index]
+                )
+                expected = published_observations[index]
+                if current is None or current.sha256 != post_hash:
+                    raise OSError("Set target image changed before rollback")
+                if (
+                    expected is None
+                    or current.device != expected.device
+                    or current.inode != expected.inode
+                ):
+                    raise OSError("Set target identity changed before rollback")
                 staged = _stage_content(target, pre_image, pre_hash)
                 try:
                     try:

@@ -491,3 +491,124 @@ class RecoveryClassificationTests(unittest.TestCase):
         self.assertEqual(("uncertain",), decision.target_states)
         with self.assertRaises(ValueError):
             reconcile_target_states([self._record()], [])
+
+
+class PatchSetLiveGuardTests(PatchSetRecoveryTests):
+    """Regression coverage for live and fully-published recovery guards."""
+
+    def _live_rollback(self, observation=None, force_reparse=False):
+        applier = self._applier()
+        admitted = applier.admit_target("a.py")
+        backup = self._write_backup()
+        entry = self._entry(paths=("a.py", "b.py"))
+        metadata = {
+            "relative_paths": ["a.py", "b.py"],
+            "source_hashes": [_sha256(self.sources[path]) for path in ("a.py", "b.py")],
+            "output_hashes": [_sha256(self.outputs[path]) for path in ("a.py", "b.py")],
+        }
+        with open(admitted.canonical_path, "wb") as handle:
+            handle.write(self.outputs["a.py"])
+        original_observe = applier._observe_recovery_target
+        original_reparse = patch_applier_module._is_reparse
+
+        def observe(relative_path):
+            if relative_path == "a.py" and observation is not None:
+                current = original_observe(relative_path)
+                if current is None:
+                    return observation
+                observe.count += 1
+                if observe.count >= 2:
+                    return observation
+                return current
+            return original_observe(relative_path)
+
+        observe.count = 0
+
+        def is_reparse(path):
+            if force_reparse and path.endswith("pre_image.bin"):
+                return True
+            if path.endswith("file_00"):
+                return False
+            return original_reparse(path)
+
+        replacements = []
+
+        def record_replace(*args):
+            replacements.append(args[0])
+            os.replace(args[1], args[0])
+
+        def fake_stage(target, content, expected_hash):
+            staged = target + ".test-staged"
+            with open(staged, "wb") as handle:
+                handle.write(content)
+            return staged
+
+        with mock.patch.object(applier, "_observe_recovery_target", side_effect=observe):
+            with mock.patch.object(applier, "replace_content", side_effect=record_replace):
+                with mock.patch.object(
+                    patch_applier_module, "_stage_content", side_effect=fake_stage
+                ):
+                    with mock.patch.object(
+                        patch_applier_module, "_is_reparse", side_effect=is_reparse
+                    ):
+                        uncertain = applier._rollback_set(
+                            entry, [admitted], [0], backup, metadata
+                        )
+        return uncertain, self._read("a.py"), replacements
+
+    def test_live_rollback_revalidates_identity_and_post_hash(self):
+        drift = TargetObservation(
+            sha256=_sha256(self.outputs["a.py"]),
+            device=999,
+            inode=999,
+        )
+        uncertain, content, replacements = self._live_rollback(observation=drift)
+        self.assertTrue(uncertain)
+        self.assertEqual(self.outputs["a.py"], content)
+        self.assertEqual([], replacements)
+
+    def test_live_rollback_rejects_reparse_pre_image_path(self):
+        uncertain, content, replacements = self._live_rollback(force_reparse=True)
+        self.assertTrue(uncertain)
+        self.assertEqual(self.outputs["a.py"], content)
+        self.assertEqual([], replacements)
+
+    def test_tampered_post_image_blocks_only_fully_published_commit(self):
+        entry = self._entry()
+        backup = self._write_backup()
+        self._write_journal(entry)
+        self._publish("a.py")
+        self._publish("b.py")
+        with open(os.path.join(backup, "file_00", "post_image.bin"), "wb") as handle:
+            handle.write(b"tampered")
+
+        self._applier()
+
+        recovered = self._journal_entry()
+        self.assertEqual("uncertain", recovered["state"])
+
+    def test_fully_published_commit_revalidates_every_target_identity(self):
+        entry = self._entry()
+        self._write_backup()
+        self._write_journal(entry)
+        self._publish("a.py")
+        self._publish("b.py")
+        original_observe = PatchApplier._observe_recovery_target
+        calls = []
+
+        def observe(self, relative_path):
+            observation = original_observe(self, relative_path)
+            calls.append(relative_path)
+            if len(calls) > 2:
+                return TargetObservation(
+                    sha256=observation.sha256,
+                    device=observation.device + 1,
+                    inode=observation.inode,
+                )
+            return observation
+
+        with mock.patch.object(PatchApplier, "_observe_recovery_target", observe):
+            self._applier()
+
+        recovered = self._journal_entry()
+        self.assertEqual("uncertain", recovered["state"])
