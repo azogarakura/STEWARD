@@ -240,10 +240,16 @@ class SettingsTab(ctk.CTkFrame):
                 assigned_agent=assigned_agent,
             )
             db.update_provider_fields(
-                name, is_active=1, cooldown_until=None, failure_count=0
+                name, is_active=1, cooldown_until=None, failure_count=0,
+                ttft_ms=result.ttft_ms,
+            )
+            ttft_text = (
+                f"time-to-first-token: {result.ttft_ms}ms"
+                if result.ttft_ms is not None
+                else "time-to-first-token: unavailable (non-streaming fallback)"
             )
             self.status_label.configure(
-                text=f"✅ Saved! Total request: {speed_score}ms | IQ: {intelligence_tier}",
+                text=f"✅ Saved! Total request: {speed_score}ms | {ttft_text} | IQ: {intelligence_tier}",
                 text_color="#00FFCC"
             )
             self.refresh_provider_list()
@@ -362,7 +368,7 @@ class SettingsTab(ctk.CTkFrame):
                     status_text = ""
                 info = ctk.CTkLabel(
                     card, 
-                    text=f"{p['name']} | {p['model_name']} | total request {p['speed_score_ms']}ms | {p['intelligence_tier']}{status_text}",
+                    text=f"{p['name']} | {p['model_name']} | total request {p['speed_score_ms']}ms | time-to-first-token {p.get('ttft_ms')}ms | {p['intelligence_tier']}{status_text}",
                     font=("Consolas", 12),
                     text_color=TEXT_BRIGHT if is_active else TEXT_MUTED,
                     anchor="w"
@@ -675,7 +681,8 @@ class SettingsTab(ctk.CTkFrame):
                 assigned_agent=provider.get("assigned_agent") or "Any",
             )
             db.update_provider_fields(
-                name, is_active=1, cooldown_until=None, failure_count=0
+                name, is_active=1, cooldown_until=None, failure_count=0,
+                ttft_ms=result.ttft_ms,
             )
             source_text = f" using the saved key from '{key_source}'" if key_source else ""
             self.status_label.configure(

@@ -73,8 +73,10 @@ preview, explicit approval, and undo/redo.
   without holding process exit.
 - API Hub: add/verify/discover providers, bind them to agent roles, enable/disable, and
   rotate one explicitly selected shared credential by ID with endpoint/link validation. The
-  non-streaming health check reports total completed-request elapsed time, not time to first
-  byte or time to first token.
+  health probe measures time-to-first-token where the provider supports streaming, using the
+  first non-empty content chunk; providers that reject streaming or return non-SSE content fall
+  back to the existing non-streaming measurement and report TTFT as unavailable. Total-request
+  elapsed time remains a separate displayed measurement.
 - Multi-provider routing with latency-based selection, 429 key failover on the same
   endpoint, 401/403 deactivation, 404/5xx/timeout/connection/invalid-JSON cooldowns, and live
   failover visualization. Persistent failures start the five-minute cooldown on the fourth failure.
@@ -162,10 +164,10 @@ first startup. Back up the AppData database/key pair; they are not recoverable f
 python -m unittest discover -v
 python test_validator.py
 ```
-682 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
+697 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
 HTTP 404 accounting), undo/redo, credential rotation/recovery, migration safety, daemon
 concurrency, generation-safe scheduled scans, bounded Cortex memory, provider-backed text-only
-Syntax, bounded consented image analysis, document RAG, bounded read-only code indexing/retrieval
+Syntax, bounded consented image analysis, streaming time-to-first-token measurement, document RAG, bounded read-only code indexing/retrieval
 and static dependency-graph
 expansion, GUI lifecycle, no-overwrite filesystem publication, whole-plan collision preflight,
 partial-outcome journal truthfulness, durable journal recovery, cross-process journal serialization,

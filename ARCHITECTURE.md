@@ -219,9 +219,19 @@ D1-I1 pure MCP resource admission (not user-integrated): explicit server identit
   are normalized to OUT_OF_SCOPE without retaining the exact legacy token in active source.
 
 ## Provider validation measurement
-- The API Hub health check is non-streaming. `ValidationResult.elapsed_ms` is the total elapsed
-  time of the completed request, not time to first byte or time to first token.
-- `validate_provider` propagates that value, and the GUI labels it "total request".
+- The API Hub health probe first requests an SSE stream. `ValidationResult.ttft_ms` is measured
+  from request send to the first frame carrying non-empty `choices[0].delta.content`; role-only
+  frames, SSE comments, and keepalives do not count.
+- The streaming probe is bounded to 256 chunks, 1 MiB, 30 seconds wall-clock, and 15 seconds
+  to first content. Exceeding any bound is a validation failure rather than a large measurement.
+- Providers that reject streaming or return non-SSE content use the existing non-streaming probe.
+  Fallback is reported truthfully, and `ttft_ms` remains NULL rather than fabricating a value.
+- `ValidationResult.elapsed_ms` and `providers.speed_score_ms` remain total completed-request
+  measurements. `providers.ttft_ms` is a separate nullable additive column; existing rows remain
+  NULL. The guarded live migration adds only this column and preserves existing values and
+  credential ciphertext.
+- The API Hub labels the two measurements distinctly as "time-to-first-token" and "total request".
+  Router ordering still uses `speed_score_ms` only and is unchanged by TTFT measurement.
 
 ## Conversation and Syntax boundaries
 - Cortex general-chat memory is instance-local and bounded to 6 turns, 12,000 total characters,

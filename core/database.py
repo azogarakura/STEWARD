@@ -130,6 +130,7 @@ class DatabaseManager:
                     intelligence_tier TEXT DEFAULT 'Unknown',
                     supports_tools BOOLEAN DEFAULT 0,
                     assigned_agent TEXT DEFAULT 'Any',
+                    ttft_ms INTEGER,
                     cooldown_until TEXT,
                     failure_count INTEGER DEFAULT 0,
                     credential_id INTEGER REFERENCES credentials(id) ON DELETE SET NULL
@@ -563,7 +564,7 @@ class DatabaseManager:
         allowed_fields = {
             "base_url", "model_name", "is_local", "is_active",
             "speed_score_ms", "intelligence_tier", "supports_tools",
-            "assigned_agent", "cooldown_until", "failure_count",
+            "assigned_agent", "ttft_ms", "cooldown_until", "failure_count",
         }
         invalid_fields = set(fields) - allowed_fields
         if invalid_fields:
@@ -670,6 +671,8 @@ def migrate_to_shared_credentials(db: DatabaseManager | None = None) -> dict:
                 cursor.execute(
                     "ALTER TABLE providers ADD COLUMN credential_id INTEGER REFERENCES credentials(id) ON DELETE SET NULL"
                 )
+            if "ttft_ms" not in columns:
+                cursor.execute("ALTER TABLE providers ADD COLUMN ttft_ms INTEGER")
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_providers_credential_id ON providers(credential_id)"
             )

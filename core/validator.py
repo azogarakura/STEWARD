@@ -88,6 +88,8 @@ class ValidationResult:
         self.status = "unknown"
         self.error = None
         self.elapsed_ms = None
+        self.ttft_ms = None
+        self.ttft_fallback = False
         self.success = False
 
     def model_dump(self) -> dict:
@@ -99,11 +101,115 @@ class ValidationResult:
             "status": self.status,
             "error": self.error,
             "elapsed_ms": self.elapsed_ms,
+            "ttft_ms": self.ttft_ms,
+            "ttft_fallback": self.ttft_fallback,
             "success": self.success,
         }
 
 
 # ── Health check (speed) ──────────────────────────────────────────────────
+
+HEALTH_MAX_CHUNKS = 256
+HEALTH_MAX_BYTES = 1024 * 1024
+HEALTH_MAX_WALL_SECONDS = 30.0
+HEALTH_MAX_TTFT_SECONDS = 15.0
+
+
+def _clock():
+    return time.perf_counter()
+
+
+def _sse_content(chunk):
+    """Return non-empty assistant content from one SSE data chunk."""
+    try:
+        data = json.loads(chunk)
+        delta = data["choices"][0]["delta"]
+        content = delta.get("content")
+    except (ValueError, TypeError, KeyError, IndexError):
+        return None
+    if not isinstance(content, str) or not content:
+        return None
+    return content
+
+
+def _streaming_health_check(url, payload, headers, timeout, result, started):
+    """Measure TTFT from a bounded SSE probe; return False when unsupported."""
+    try:
+        resp = requests.post(
+            url, json=payload, headers=headers, timeout=timeout, stream=True
+        )
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+        raise
+    except Exception as exc:
+        result.status = "error"
+        result.error = str(exc)
+        return False
+    if resp.status_code == 401:
+        result.status = "invalid_key"
+        result.error = f"HTTP 401 - Invalid API key for {result.provider}"
+        return True
+    if resp.status_code == 429:
+        result.status = "rate_limited"
+        result.error = f"HTTP 429 - Rate limited for {result.provider}"
+        result.speed_ms = int((time.perf_counter() - started) * 1000)
+        return True
+    if not (200 <= resp.status_code < 300):
+        return False
+    content_type = str(resp.headers.get("content-type", "")).lower()
+    if "text/event-stream" not in content_type:
+        return False
+    chunks = 0
+    total_bytes = 0
+    try:
+        for chunk in resp.iter_lines(chunk_size=1, decode_unicode=True):
+            if chunk is None:
+                continue
+            chunks += 1
+            raw = chunk.encode("utf-8") if isinstance(chunk, str) else bytes(chunk)
+            total_bytes += len(raw)
+            if chunks > HEALTH_MAX_CHUNKS:
+                result.status = "error"
+                result.error = "Streaming health probe exceeded the chunk limit"
+                return True
+            if total_bytes > HEALTH_MAX_BYTES:
+                result.status = "error"
+                result.error = "Streaming health probe exceeded the byte limit"
+                return True
+            if _clock() - started > HEALTH_MAX_WALL_SECONDS:
+                result.status = "error"
+                result.error = "Streaming health probe exceeded the wall-clock limit"
+                return True
+            if not isinstance(chunk, str) or not chunk.startswith("data:"):
+                continue
+            payload_text = chunk[5:].strip()
+            if not payload_text or payload_text == "[DONE]":
+                continue
+            if _sse_content(payload_text) is None:
+                continue
+            ttft = _clock() - started
+            if ttft > HEALTH_MAX_TTFT_SECONDS:
+                result.status = "error"
+                result.error = "Streaming health probe exceeded the TTFT limit"
+                return True
+            if result.ttft_ms is None:
+                result.ttft_ms = int(ttft * 1000)
+        if result.ttft_ms is None:
+            result.status = "error"
+            result.error = "Streaming health probe returned no content"
+            return True
+    except requests.exceptions.Timeout:
+        raise
+    except Exception as exc:
+        result.status = "error"
+        result.error = str(exc)
+        return True
+    completed = _clock()
+    result.elapsed_ms = int((completed - started) * 1000)
+    result.speed_ms = result.elapsed_ms
+    result.status = "healthy"
+    result.success = True
+    return True
+
 
 def health_check(base_url: str, api_key: str, timeout: float = 15.0, model_name: str = "default") -> ValidationResult:
     """
@@ -124,8 +230,11 @@ def health_check(base_url: str, api_key: str, timeout: float = 15.0, model_name:
         "Authorization": f"Bearer {api_key}",
     }
 
-    start = time.perf_counter()
+    start = _clock()
     try:
+        if _streaming_health_check(url, payload, headers, timeout, result, start):
+            return result
+        result.ttft_fallback = True
         resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
         completed = time.perf_counter()
         elapsed = int((completed - start) * 1000)
@@ -311,6 +420,8 @@ def validate_provider(
     speed = health_check(base_url, api_key, model_name=model_name)
     result.speed_ms = speed.speed_ms
     result.elapsed_ms = speed.elapsed_ms
+    result.ttft_ms = speed.ttft_ms
+    result.ttft_fallback = speed.ttft_fallback
     if not speed.success:
         result.status = speed.status
         result.error = speed.error
