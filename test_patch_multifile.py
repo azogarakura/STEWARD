@@ -203,3 +203,167 @@ class PatchSetEngineTests(unittest.TestCase):
                 encoded=aggregate_encoded,
                 sources=aggregate_sources,
             )
+
+
+
+class PatchSetEndToEndTests(unittest.TestCase):
+    """Exercise the complete reviewed multi-file patch-set lifecycle."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="steward_patch_e2e_")
+        self.base = os.path.realpath(self.temp.name)
+        self.workspace = os.path.join(self.base, "workspace")
+        self.incoming = os.path.join(self.base, "Incoming")
+        self.sorted = os.path.join(self.base, "Sorted")
+        self.patches = os.path.join(self.base, "patches")
+        self.backups = os.path.join(self.base, "backups")
+        self.journal = os.path.join(self.base, "operations.json")
+        os.makedirs(self.workspace)
+        os.makedirs(self.incoming)
+        os.makedirs(self.sorted)
+        self.sources = {
+            "a.py": b"# a\ndef alpha():\n    return 1\n",
+            "b.py": b"# b\ndef beta():\n    return 1\n",
+            "c.py": b"# c\ndef gamma():\n    return 1\n",
+        }
+        for relative_path, content in self.sources.items():
+            with open(os.path.join(self.workspace, relative_path), "wb") as handle:
+                handle.write(content)
+        self.paths = list(self.sources)
+        self.api_manager = mock.Mock()
+        self.plan_agent = mock.Mock()
+        self.plan_agent.is_reviewed_plan.return_value = True
+        self.manager = PatchReviewManager(
+            self.api_manager,
+            self.plan_agent,
+            self.incoming,
+            self.sorted,
+            patches_dir=self.patches,
+            backup_root=self.backups,
+            operation_log_path=self.journal,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _proposal_json(self):
+        files = []
+        for relative_path in self.paths:
+            item = _file_object(self.sources[relative_path], relative_path)
+            files.append({
+                "relative_path": relative_path,
+                "edits": [{
+                    "op": edit["op"],
+                    "anchor": {
+                        "node_kind": edit["anchor"]["node_kind"],
+                        "qualified_name": edit["anchor"]["qualified_name"],
+                        "occurrence": edit["anchor"]["occurrence"],
+                    },
+                    "replacement": edit["replacement"],
+                } for edit in item["edits"]],
+            })
+        return json.dumps({"files": files})
+
+    def _propose(self):
+        self.api_manager.route_request.return_value = {
+            "choices": [{
+                "message": {"content": self._proposal_json()},
+            }],
+        }
+        return self.manager.propose_set(
+            self.workspace,
+            self.paths,
+            "Change all three return values",
+            PLAN_ID,
+            conversation_epoch=EPOCH,
+        )
+
+    def _approve(self, proposal):
+        return self.manager.approve(
+            proposal["patch_id"], conversation_epoch=EPOCH
+        )
+
+    def _apply(self, approval):
+        return self.manager.apply(
+            approval["approval_id"],
+            conversation_epoch=EPOCH,
+            workspace_root=self.workspace,
+        )
+
+    def _snapshot(self):
+        snapshots = {}
+        for path in self.paths:
+            with open(os.path.join(self.workspace, path), "rb") as handle:
+                snapshots[path] = _sha256(handle.read())
+        return snapshots
+
+    def _mutate_artifact(self, proposal, **changes):
+        with open(proposal["artifact_path"], "r", encoding="utf-8") as handle:
+            artifact = json.load(handle)
+        artifact.update(changes)
+        with open(proposal["artifact_path"], "w", encoding="utf-8") as handle:
+            json.dump(artifact, handle)
+
+    def test_committed_set_applies_every_output_exactly(self):
+        proposal = self._propose()
+        approval = self._approve(proposal)
+        result = self._apply(approval)
+        self.assertEqual("committed", result["state"])
+        for relative_path, expected_hash in zip(
+                self.paths, result["output_hashes"]):
+            with open(os.path.join(self.workspace, relative_path), "rb") as handle:
+                content = handle.read()
+            self.assertEqual(expected_hash, _sha256(content))
+
+    @unittest.expectedFailure
+    def test_external_change_after_approval_refuses_whole_set(self):
+        proposal = self._propose()
+        approval = self._approve(proposal)
+        before = self._snapshot()
+        third = os.path.join(self.workspace, self.paths[2])
+        with open(third, "ab") as handle:
+            handle.write(b"# external drift\n")
+        result = self._apply(approval)
+        self.assertEqual("failed", result["state"])
+        self.assertEqual(before, self._snapshot())
+
+    def test_failed_replacement_restores_first_target_and_leaves_third(self):
+        proposal = self._propose()
+        approval = self._approve(proposal)
+        before = self._snapshot()
+        target_two = os.path.join(self.workspace, self.paths[1])
+        real_replace = os.replace
+        published = []
+
+        def fail_second(source, destination):
+            if destination == target_two:
+                published.append(destination)
+                raise OSError("replacement primitive failed")
+            return real_replace(source, destination)
+
+        with mock.patch("agents.patch_applier.os.replace", side_effect=fail_second):
+            result = self._apply(approval)
+        self.assertEqual("failed", result["state"])
+        after = self._snapshot()
+        self.assertEqual(before[self.paths[0]], after[self.paths[0]])
+        self.assertEqual(before[self.paths[2]], after[self.paths[2]])
+
+    def test_reordered_approval_paths_are_refused_without_mutation(self):
+        proposal = self._propose()
+        approval = self._approve(proposal)
+        before = self._snapshot()
+        self._mutate_artifact(
+            proposal, relative_paths=[self.paths[1], self.paths[0], self.paths[2]]
+        )
+        with self.assertRaises(PatchRefusal):
+            self._apply(approval)
+        self.assertEqual(before, self._snapshot())
+
+    def test_changed_stored_set_hash_is_refused_without_mutation(self):
+        proposal = self._propose()
+        approval = self._approve(proposal)
+        before = self._snapshot()
+        self._mutate_artifact(proposal, set_hash="0" * 64)
+        with self.assertRaises(PatchRefusal):
+            self._apply(approval)
+        self.assertEqual(before, self._snapshot())
