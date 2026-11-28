@@ -16,11 +16,14 @@ from uuid import UUID
 
 
 MAX_FILES = 1
+MAX_SET_FILES = 5
 MAX_EDITS = 20
+MAX_SET_EDITS = 50
 MAX_EDIT_BYTES = 16 * 1024
 MAX_ARTIFACT_BYTES = 256 * 1024
 MAX_SOURCE_BYTES = 1024 * 1024
 MAX_OUTPUT_BYTES = 1024 * 1024
+MAX_SET_AGGREGATE_BYTES = 2 * 1024 * 1024
 
 TOP_LEVEL_KEYS = frozenset(
     {
@@ -32,6 +35,7 @@ TOP_LEVEL_KEYS = frozenset(
         "created_utc",
     }
 )
+SET_TOP_LEVEL_KEYS = frozenset(TOP_LEVEL_KEYS | {"conversation_epoch"})
 FILE_KEYS = frozenset(
     {
         "relative_path",
@@ -63,6 +67,28 @@ class PatchResult:
     output_bytes: bytes
     unified_diff: bytes
     proof: dict
+
+
+@dataclass(frozen=True)
+class PatchFileResult:
+    """One staged file within an ordered patch set."""
+
+    relative_path: str
+    output_bytes: bytes
+    unified_diff: bytes
+    proof: dict
+
+
+@dataclass(frozen=True)
+class PatchSetResult:
+    """Staged bytes, exact ordered diffs, and whole-set proofs."""
+
+    files: tuple
+    unified_diff: bytes
+    proof: dict
+    source_hashes: tuple
+    output_hashes: tuple
+    diff_hashes: tuple
 
 
 def _sha256(value):
@@ -172,25 +198,8 @@ def _relative_path(value):
     return value
 
 
-def _validate_schema(patch):
-    _exact_keys(patch, TOP_LEVEL_KEYS, "Patch")
-    if (
-        isinstance(patch["schema_version"], bool)
-        or not isinstance(patch["schema_version"], int)
-        or patch["schema_version"] != 1
-    ):
-        raise PatchEngineError("schema_version must be exactly integer 1")
-    _uuid(patch["patch_id"], "patch_id")
-    _uuid(patch["plan_id"], "plan_id")
-    _text(patch["workspace_fingerprint"], "workspace_fingerprint", 512)
-    _timestamp(patch["created_utc"])
-    files = patch["files"]
-    if not isinstance(files, list):
-        raise PatchEngineError("files must be an array")
-    if len(files) != MAX_FILES:
-        raise PatchEngineError("C3-I1 permits exactly one file")
-    file_object = files[0]
-    _exact_keys(file_object, FILE_KEYS, "files[0]")
+def _validate_file_schema(file_object, label):
+    _exact_keys(file_object, FILE_KEYS, label)
     _relative_path(file_object["relative_path"])
     if not HEX_SHA256.fullmatch(file_object["source_sha256"]):
         raise PatchEngineError("source_sha256 must be lowercase SHA-256 hex")
@@ -209,24 +218,24 @@ def _validate_schema(patch):
     if len(edits) > MAX_EDITS:
         raise PatchEngineError("edits exceeds the 20-edit limit")
     for index, edit in enumerate(edits):
-        label = f"edits[{index}]"
-        _exact_keys(edit, EDIT_KEYS, label)
+        edit_label = f"{label}.edits[{index}]"
+        _exact_keys(edit, EDIT_KEYS, edit_label)
         if edit["op"] not in SUPPORTED_OPS:
-            raise PatchEngineError(
-                f"{label}.op is unsupported in C3-I1 v1: {edit['op']}"
-            )
-        _text(edit["replacement"], f"{label}.replacement", MAX_EDIT_BYTES, nonempty=False)
+            raise PatchEngineError(f"{edit_label}.op is unsupported: {edit['op']}")
+        _text(edit["replacement"], f"{edit_label}.replacement", MAX_EDIT_BYTES, nonempty=False)
         if len(edit["replacement"].encode("utf-8")) > MAX_EDIT_BYTES:
             raise PatchEngineError("Replacement text exceeds 16 KiB")
         if not HEX_SHA256.fullmatch(edit["expected_sha256"]):
-            raise PatchEngineError(f"{label}.expected_sha256 must be lowercase SHA-256 hex")
+            raise PatchEngineError(
+                f"{edit_label}.expected_sha256 must be lowercase SHA-256 hex"
+            )
         anchor = edit["anchor"]
-        _exact_keys(anchor, ANCHOR_KEYS, f"{label}.anchor")
-        _text(anchor["node_kind"], f"{label}.anchor.node_kind", 64)
-        _text(anchor["qualified_name"], f"{label}.anchor.qualified_name", 512)
-        _integer(anchor["occurrence"], f"{label}.anchor.occurrence", 0)
-        _integer(anchor["source_start"], f"{label}.anchor.source_start", 0)
-        _integer(anchor["source_end"], f"{label}.anchor.source_end", 0)
+        _exact_keys(anchor, ANCHOR_KEYS, f"{edit_label}.anchor")
+        _text(anchor["node_kind"], f"{edit_label}.anchor.node_kind", 64)
+        _text(anchor["qualified_name"], f"{edit_label}.anchor.qualified_name", 512)
+        _integer(anchor["occurrence"], f"{edit_label}.anchor.occurrence", 0)
+        _integer(anchor["source_start"], f"{edit_label}.anchor.source_start", 0)
+        _integer(anchor["source_end"], f"{edit_label}.anchor.source_end", 0)
         if anchor["source_end"] <= anchor["source_start"]:
             raise PatchEngineError("Anchor source_end must exceed source_start")
         anchor_metadata = json.dumps(
@@ -236,7 +245,64 @@ def _validate_schema(patch):
             raise PatchEngineError("Replacement plus anchor metadata exceeds 16 KiB")
 
 
+def _validate_common_schema(patch):
+    _uuid(patch["patch_id"], "patch_id")
+    _uuid(patch["plan_id"], "plan_id")
+    _text(patch["workspace_fingerprint"], "workspace_fingerprint", 512)
+    _timestamp(patch["created_utc"])
+
+
+def _validate_schema(patch):
+    _exact_keys(patch, TOP_LEVEL_KEYS, "Patch")
+    if (
+        isinstance(patch["schema_version"], bool)
+        or not isinstance(patch["schema_version"], int)
+        or patch["schema_version"] != 1
+    ):
+        raise PatchEngineError("schema_version must be exactly integer 1")
+    _validate_common_schema(patch)
+    files = patch["files"]
+    if not isinstance(files, list):
+        raise PatchEngineError("files must be an array")
+    if len(files) != MAX_FILES:
+        raise PatchEngineError("C3-I1 permits exactly one file")
+    _validate_file_schema(files[0], "files[0]")
+
+
+def _validate_set_schema(patch):
+    _exact_keys(patch, SET_TOP_LEVEL_KEYS, "Patch")
+    if (
+        isinstance(patch["schema_version"], bool)
+        or not isinstance(patch["schema_version"], int)
+        or patch["schema_version"] != 2
+    ):
+        raise PatchEngineError("schema_version must be exactly integer 2")
+    _validate_common_schema(patch)
+    _integer(patch["conversation_epoch"], "conversation_epoch", 0)
+    files = patch["files"]
+    if not isinstance(files, list):
+        raise PatchEngineError("files must be an array")
+    if not 2 <= len(files) <= MAX_SET_FILES:
+        raise PatchEngineError("A patch set must contain between 2 and 5 files")
+    total_edits = 0
+    paths = []
+    for index, file_object in enumerate(files):
+        _validate_file_schema(file_object, f"files[{index}]")
+        total_edits += len(file_object["edits"])
+        paths.append(file_object["relative_path"])
+    if total_edits > MAX_SET_EDITS:
+        raise PatchEngineError("A patch set exceeds the 50-edit limit")
+    if len(set(paths)) != len(paths):
+        raise PatchEngineError("Patch-set target paths must be unique")
+    normalized = tuple(path.casefold() for path in paths)
+    for index, first in enumerate(normalized):
+        for second in normalized[index + 1 :]:
+            if first == second or first.startswith(second + "/") or second.startswith(first + "/"):
+                raise PatchEngineError("Patch-set target paths must not overlap")
+
+
 PROPOSAL_KEYS = frozenset({"relative_path", "edits"})
+PROPOSAL_SET_KEYS = frozenset({"files"})
 PROPOSAL_EDIT_KEYS = frozenset({"op", "anchor", "replacement"})
 PROPOSAL_ANCHOR_KEYS = frozenset({"node_kind", "qualified_name", "occurrence"})
 
@@ -331,6 +397,71 @@ def materialize_proposal(
     _validate_schema(decoded)
     if decoded != patch:
         raise PatchEngineError("Materialized patch does not match its artifact")
+    return patch, encoded
+
+
+def materialize_proposal_set(
+    source_bytes_by_path,
+    proposal,
+    patch_id,
+    plan_id,
+    workspace_fingerprint,
+    conversation_epoch,
+    created_utc,
+):
+    """Resolve one strict ordered multi-file proposal into a schema-v2 patch."""
+    if not isinstance(source_bytes_by_path, dict):
+        raise PatchEngineError("Set source map must be an object")
+    _exact_keys(proposal, PROPOSAL_SET_KEYS, "ProposalSet")
+    proposals = proposal["files"]
+    if not isinstance(proposals, list) or not 2 <= len(proposals) <= MAX_SET_FILES:
+        raise PatchEngineError("ProposalSet files must contain between 2 and 5 files")
+    paths = []
+    materialized_files = []
+    total_edits = 0
+    for index, file_proposal in enumerate(proposals):
+        _exact_keys(file_proposal, PROPOSAL_KEYS, f"ProposalSet files[{index}]")
+        relative_path = file_proposal["relative_path"]
+        _relative_path(relative_path)
+        source_bytes = source_bytes_by_path.get(relative_path)
+        if not isinstance(source_bytes, bytes):
+            raise PatchEngineError(
+                f"ProposalSet files[{index}] has no admitted source bytes"
+            )
+        patch, _ = materialize_proposal(
+            source_bytes,
+            file_proposal,
+            patch_id,
+            plan_id,
+            workspace_fingerprint,
+            created_utc,
+        )
+        file_object = patch["files"][0]
+        paths.append(relative_path)
+        materialized_files.append(file_object)
+        total_edits += len(file_object["edits"])
+    if len(set(paths)) != len(paths):
+        raise PatchEngineError("ProposalSet target paths must be unique")
+    if set(source_bytes_by_path) != set(paths):
+        raise PatchEngineError("ProposalSet source map must match its ordered targets")
+    if total_edits > MAX_SET_EDITS:
+        raise PatchEngineError("ProposalSet exceeds the 50-edit limit")
+    patch = {
+        "schema_version": 2,
+        "patch_id": patch_id,
+        "plan_id": plan_id,
+        "workspace_fingerprint": workspace_fingerprint,
+        "conversation_epoch": conversation_epoch,
+        "files": materialized_files,
+        "created_utc": created_utc,
+    }
+    encoded = json.dumps(
+        patch, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    decoded = decode_patch_artifact(encoded)
+    _validate_set_schema(decoded)
+    if decoded != patch:
+        raise PatchEngineError("Materialized patch set does not match its artifact")
     return patch, encoded
 
 
@@ -564,23 +695,11 @@ def _validate_final_newline(source_bytes, output_bytes):
         raise PatchEngineError("An edit must explicitly preserve final-newline state")
 
 
-def stage_patch(source_bytes, patch, encoded_artifact):
-    """Stage one already-admitted Python file and return bytes plus byte proof.
-
-    The function performs no I/O, import, execution, lint, or test of either the
-    original or patched content. A rejection raises ``PatchEngineError`` and
-    returns no staged output.
-    """
+def _stage_file(file_object, source_bytes):
     if not isinstance(source_bytes, bytes):
         raise PatchEngineError("Source must be bytes")
     if len(source_bytes) > MAX_SOURCE_BYTES:
         raise PatchEngineError("Original source exceeds 1 MiB")
-    decoded = decode_patch_artifact(encoded_artifact)
-    _validate_schema(decoded)
-    if decoded != patch:
-        raise PatchEngineError("Patch object must equal the decoded artifact")
-    _validate_schema(patch)
-    file_object = patch["files"][0]
     source_text, bom, newline = _detect_source_encoding(source_bytes)
     _validate_source_binding(file_object, source_bytes, source_text, bom, newline)
     try:
@@ -592,7 +711,11 @@ def stage_patch(source_bytes, patch, encoded_artifact):
     if len(output_bytes) > MAX_OUTPUT_BYTES:
         raise PatchEngineError("Output exceeds 1 MiB")
     try:
-        output_text = output_bytes[3:].decode("utf-8", errors="strict") if bom else output_bytes.decode("utf-8", errors="strict")
+        output_text = (
+            output_bytes[3:].decode("utf-8", errors="strict")
+            if bom
+            else output_bytes.decode("utf-8", errors="strict")
+        )
     except UnicodeDecodeError as exc:
         raise PatchEngineError("Output must be valid UTF-8") from exc
     try:
@@ -617,3 +740,102 @@ def stage_patch(source_bytes, patch, encoded_artifact):
     }
     diff = _unified_diff(source_bytes, output_bytes, file_object["relative_path"])
     return PatchResult(output_bytes=output_bytes, unified_diff=diff, proof=proof)
+
+
+def canonical_patch_set_hash(patch, source_hashes, output_hashes, diff_hashes):
+    """Return the canonical approval hash for an ordered schema-v2 patch set."""
+    _validate_set_schema(patch)
+    count = len(patch["files"])
+    for label, values in (
+        ("source_hashes", source_hashes),
+        ("output_hashes", output_hashes),
+        ("diff_hashes", diff_hashes),
+    ):
+        if not isinstance(values, (list, tuple)) or len(values) != count:
+            raise PatchEngineError(f"{label} must contain one value per ordered file")
+        for value in values:
+            if not isinstance(value, str) or not HEX_SHA256.fullmatch(value):
+                raise PatchEngineError(f"{label} must contain lowercase SHA-256 hex")
+    for index, file_object in enumerate(patch["files"]):
+        if source_hashes[index] != file_object["source_sha256"]:
+            raise PatchEngineError("source_hashes do not match the ordered patch files")
+    payload = {
+        "schema_version": 2,
+        "workspace_fingerprint": patch["workspace_fingerprint"],
+        "conversation_epoch": patch["conversation_epoch"],
+        "plan_id": patch["plan_id"],
+        "files": [
+            {
+                "relative_path": patch["files"][index]["relative_path"],
+                "source_sha256": source_hashes[index],
+                "output_sha256": output_hashes[index],
+                "diff_sha256": diff_hashes[index],
+            }
+            for index in range(count)
+        ],
+    }
+    encoded = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return _sha256(encoded)
+
+
+def stage_patch_set(source_bytes_by_path, patch, encoded_artifact):
+    """Stage an ordered schema-v2 patch set without filesystem side effects."""
+    decoded = decode_patch_artifact(encoded_artifact)
+    _validate_set_schema(decoded)
+    if decoded != patch:
+        raise PatchEngineError("Patch object must equal the decoded artifact")
+    _validate_set_schema(patch)
+    if not isinstance(source_bytes_by_path, dict):
+        raise PatchEngineError("Source map must be an object")
+    paths = [item["relative_path"] for item in patch["files"]]
+    if set(source_bytes_by_path) != set(paths):
+        raise PatchEngineError("Source map must contain exactly the ordered patch targets")
+    staged_files = []
+    source_hashes = []
+    output_hashes = []
+    diff_hashes = []
+    combined_diff = bytearray()
+    aggregate_bytes = 0
+    for file_object in patch["files"]:
+        staged = _stage_file(file_object, source_bytes_by_path[file_object["relative_path"]])
+        aggregate_bytes += staged.proof["original_bytes"] + staged.proof["output_bytes"]
+        if aggregate_bytes > MAX_SET_AGGREGATE_BYTES:
+            raise PatchEngineError("Patch set exceeds the 2 MiB aggregate source/output bound")
+        source_hashes.append(staged.proof["original_sha256"])
+        output_hashes.append(staged.proof["output_sha256"])
+        diff_hashes.append(_sha256(staged.unified_diff))
+        staged_files.append(
+            PatchFileResult(
+                relative_path=file_object["relative_path"],
+                output_bytes=staged.output_bytes,
+                unified_diff=staged.unified_diff,
+                proof=staged.proof,
+            )
+        )
+        combined_diff.extend(staged.unified_diff)
+    proof = {
+        "files": [item.proof for item in staged_files],
+        "aggregate_bytes": aggregate_bytes,
+        "file_count": len(staged_files),
+        "total_edits": sum(len(item["edits"]) for item in patch["files"]),
+    }
+    return PatchSetResult(
+        files=tuple(staged_files),
+        unified_diff=bytes(combined_diff),
+        proof=proof,
+        source_hashes=tuple(source_hashes),
+        output_hashes=tuple(output_hashes),
+        diff_hashes=tuple(diff_hashes),
+    )
+
+
+def stage_patch(source_bytes, patch, encoded_artifact):
+    """Stage one schema-v1 file and return bytes plus byte proof."""
+    decoded = decode_patch_artifact(encoded_artifact)
+    _validate_schema(decoded)
+    if decoded != patch:
+        raise PatchEngineError("Patch object must equal the decoded artifact")
+    _validate_schema(patch)
+    return _stage_file(patch["files"][0], source_bytes)
