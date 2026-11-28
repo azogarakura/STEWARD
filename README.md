@@ -159,12 +159,33 @@ Python 3.12. Persistent configuration lives in `%APPDATA%\STEWARD\steward.db`; i
 key lives beside it as `secret.key`. Legacy repository-root files are copied, not moved, on
 first startup. Back up the AppData database/key pair; they are not recoverable from the repo.
 
+### Windows per-user build and install
+
+Runtime dependencies remain in `requirements.txt`. Install PyInstaller separately from the
+build-only manifest, then build the onedir application:
+
+```
+python -m pip install -r requirements-build.txt
+python -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging/steward.spec
+```
+
+The built application is `dist\STEWARD\STEWARD.exe`. Keep the complete `dist\STEWARD`
+directory together. For the installer, install Inno Setup 6 as an operator build tool
+(it is not pinned as a runtime dependency), then run `ISCC.exe packaging\installer.iss`.
+The resulting installer is written beneath `dist\installer`.
+
+The installer uses `PrivilegesRequired=lowest` and installs per user under
+`%LOCALAPPDATA%\Programs\STEWARD`; it does not require elevation. Installation performs
+no network access, telemetry, auto-update, or seeding/writing of `%APPDATA%\STEWARD`.
+Uninstall removes the installed application directory but **preserves** the user's
+`%APPDATA%\STEWARD` database, key, and other user data.
+
 ## Tests
 ```
 python -m unittest discover -v
 python test_validator.py
 ```
-697 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
+702 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
 HTTP 404 accounting), undo/redo, credential rotation/recovery, migration safety, daemon
 concurrency, generation-safe scheduled scans, bounded Cortex memory, provider-backed text-only
 Syntax, bounded consented image analysis, streaming time-to-first-token measurement, document RAG, bounded read-only code indexing/retrieval
@@ -228,7 +249,9 @@ confirmation and a verified database/key/operation-log backup set.
   runtime callers; the active `agents/file_agent.py` is the provider/dispatch authority.
 - Cross-process journal locking is implemented and validated on Windows. The POSIX
   `fcntl.flock` path is present but has not been locally validated on this Windows host.
-- No packaging/installer yet.
+- The Windows onedir build and Inno Setup installer script are implemented and
+  exclusion-tested. The host used for DIST-1 did not have Inno Setup installed, so the
+  compiled installer executable was not produced there; the PyInstaller build was.
 
 ## Roadmap
 v2.4 is complete. v3.0 has safe-intelligence foundations implemented (safe credential rotation,

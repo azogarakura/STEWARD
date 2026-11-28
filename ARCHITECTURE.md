@@ -490,10 +490,27 @@ Batch 3: M2 daemon never moves (dry_run), M3 shared dry_run flag, M7 whole-file 
 - test_hashing_read_budget.py — BULK-1 duplicate-hashing per-file/cumulative budgets, inaccessible files, growth races, and stat-to-open replacement races
 - test_bulk_deletion_core.py — BULK-1 canonical sandbox, link exclusion, traversal/file/candidate/depth/path bounds, deterministic ordering, immutable records, exact-set binding, typed refusals, non-mutation, and ten-tool dispatch regressions
 - test_daemon_recursive.py — DAEMON-1 recursive scope, exclusions, bounds, parity, flattening, preference, dedup, and stop-latency regressions plus DAEMON-F1 dynamic scope-extension regressions
-- Total discovery count is 614 (one expected Windows symlink-privilege skip)
+- Total discovery count is 702 (one expected Windows symlink-privilege skip)
 - Security tests MUST enter via execute_pending_plan() with a hostile plan, not convenience methods
 - Proof standard: RED -> fix -> GREEN. Safety items also get mutation proof
   (patch the guard out, show RED, restore, show GREEN)
+
+## Packaging boundary
+
+- `requirements.txt` is the runtime dependency authority. `requirements-build.txt` is
+  separate and contains only the PyInstaller build tool; Inno Setup is an operator-installed,
+  unpinned tool used to compile `packaging/installer.iss`.
+- `packaging/steward.spec` produces a PyInstaller **onedir** application. The entry point is
+  `main.py`; the complete `dist/STEWARD` directory is the deployable unit.
+- Bundled data is limited to a literal allowlist of CustomTkinter theme/font/icon assets,
+  chromadb embedding-function schema support data, and onnxruntime native runtime files.
+  The spec does not add the repository root and does not glob a package or source tree.
+- The build never bundles `secret.key`, `steward.db`, `.env`, operation journals, user
+  indexes, Incoming/Sorted data, virtual environments, plans, patches, backups, logs, or
+  test files. `steward_packaging.py` enforces the same exclusion policy in a suite regression
+  and in the complete built-output scan.
+- The Inno Setup installer installs per user without elevation under LocalAppData. It does
+  not seed or write `%APPDATA%\STEWARD`; uninstall preserves that user-data directory.
 
 ## Shared-credential migration
 - Preferred CLI: `tools/migrate_live.py`; dry-run is the default and operates only on a
