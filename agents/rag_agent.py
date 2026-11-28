@@ -27,6 +27,11 @@ class RAGAgent:
     MAX_SEARCH_DISTANCE = 1.5
     SUPPORTED_EXTENSIONS = frozenset({".txt", ".pdf", ".docx"})
     MAX_ADD_BATCH = 1000
+    MAX_IMAGE_BYTES = 8 * 1024 * 1024
+    MAX_IMAGE_DIMENSION = 4096
+    MAX_IMAGE_BASE64_CHARS = 12 * 1024 * 1024
+    MAX_IMAGE_RESPONSE_CHARS = 16000
+    IMAGE_MIME_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg"}
 
     def __init__(
         self,
@@ -114,6 +119,100 @@ class RAGAgent:
             self.initialization_error = ""
             logger.info("RAGAgent: ChromaDB initialized")
             return True
+
+    @staticmethod
+    def prepare_image(image_bytes):
+        """Verify, bound, and metadata-strip one PNG or JPEG image."""
+        if not isinstance(image_bytes, (bytes, bytearray)):
+            raise ValueError("Image data must be bytes")
+        image_bytes = bytes(image_bytes)
+        if len(image_bytes) > RAGAgent.MAX_IMAGE_BYTES:
+            raise ValueError("Image exceeds the 8 MiB limit")
+        try:
+            from io import BytesIO
+
+            from PIL import Image
+        except ImportError as exc:
+            raise RuntimeError("Pillow is required for image analysis") from exc
+        try:
+            with Image.open(BytesIO(image_bytes)) as image:
+                image_format = (image.format or "").upper()
+                if image_format not in RAGAgent.IMAGE_MIME_TYPES:
+                    raise ValueError("Only PNG and JPEG images are supported")
+                if image.width > RAGAgent.MAX_IMAGE_DIMENSION or image.height > RAGAgent.MAX_IMAGE_DIMENSION:
+                    raise ValueError("Image dimensions exceed the 4096px per-side limit")
+                image.verify()
+            with Image.open(BytesIO(image_bytes)) as image:
+                pixels = image.convert("RGB")
+                stripped = Image.new("RGB", pixels.size)
+                stripped.putdata(list(pixels.getdata()))
+                output = BytesIO()
+                if image_format == "JPEG":
+                    stripped.save(output, format="JPEG", quality=95)
+                else:
+                    stripped.save(output, format="PNG")
+                clean_bytes = output.getvalue()
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("Image could not be verified") from exc
+        if len(clean_bytes) > RAGAgent.MAX_IMAGE_BYTES:
+            raise ValueError("Sanitized image exceeds the 8 MiB limit")
+        import base64
+
+        encoded = base64.b64encode(clean_bytes).decode("ascii")
+        if len(encoded) > RAGAgent.MAX_IMAGE_BASE64_CHARS:
+            raise ValueError("Encoded image exceeds the outbound payload limit")
+        return {
+            "bytes": clean_bytes,
+            "base64": encoded,
+            "mime_type": RAGAgent.IMAGE_MIME_TYPES[image_format],
+        }
+
+    @staticmethod
+    def analyze_image(api_manager, image_bytes, prompt, provider_name, consent):
+        """Analyze one approved image through exactly the named provider."""
+        if consent is not True:
+            raise ValueError("Explicit consent is required for this image and provider")
+        if not isinstance(provider_name, str) or not provider_name.strip():
+            raise ValueError("A named provider is required for image analysis")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("An image analysis prompt is required")
+        prepared = RAGAgent.prepare_image(image_bytes)
+        messages = [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt.strip()},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{prepared['mime_type']};base64,{prepared['base64']}"
+                    },
+                },
+            ],
+        }]
+        response = api_manager.route_request(
+            messages=messages,
+            agent_name="Scout",
+            require_tools=False,
+            provider_name=provider_name,
+        )
+        if not isinstance(response, dict):
+            raise ValueError("Image analysis provider returned an invalid response")
+        choices = response.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise ValueError("Image analysis provider returned an invalid response")
+        message = choices[0].get("message")
+        if not isinstance(message, dict):
+            raise ValueError("Image analysis provider returned an invalid response")
+        if message.get("tool_calls"):
+            raise ValueError("Image analysis provider attempted to call a tool")
+        answer = message.get("content")
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("Image analysis provider returned no text")
+        if len(answer) > RAGAgent.MAX_IMAGE_RESPONSE_CHARS:
+            raise ValueError("Image analysis response exceeds the 16000-character limit")
+        return answer.strip()
 
     def close(self):
         """Release the persistent client, including its Windows file handles."""

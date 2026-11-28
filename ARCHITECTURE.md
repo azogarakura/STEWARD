@@ -300,6 +300,24 @@ D1-I1 pure MCP resource admission (not user-integrated): explicit server identit
   A target whose bytes match neither the approved pre-image nor post-image is never overwritten by
   compensation and is reported as `rollback_uncertain`.
 
+## Bounded image analysis rules
+- VISION-1 is a user-initiated Scout action, not a file tool, daemon path, scheduled-scan path, or
+  Organizer categorization path. The active FileAgent dispatch set remains exactly thirteen tools.
+- Admission accepts PNG and JPEG only. The input is capped at 8 MiB and each side at 4096 pixels;
+  the exact limits pass and limit-plus-one is refused. SVG, TIFF, HEIC, GIF, and every format
+  Pillow cannot verify are refused without a provider request.
+- Pillow decodes and re-encodes the pixels into a fresh image before outbound construction. EXIF,
+  GPS, device, and other metadata are therefore not present in the base64 bytes sent to the provider.
+- The user selects one image, names one provider, and explicitly approves that image going to that
+  provider. Consent is per invocation and is never remembered. Refusal sends nothing. The provider
+  name restricts routing to that exact provider; a provider that cannot accept images fails closed
+  with the provider's truthful error, and there is no silent retry to a different provider.
+- Requests reuse `APIManager.route_request` with OpenAI-compatible `content` parts containing text
+  and a bounded base64 `image_url`. The response must contain text only and at most 16,000
+  characters. Any tool call is refused.
+- The result is displayed read-only text. It is never executed, written to disk, queued as a file
+  operation, or ingested into either the `steward_docs` or `steward_code` Chroma collection.
+
 ## ChromaDB lifecycle rules
 - RAGAgent and CodeIndexAgent own their persistent ChromaDB clients. Reinitialization closes the
   existing client before creating its successor, and initialization rollback closes a newly created

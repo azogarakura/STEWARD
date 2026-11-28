@@ -30,6 +30,11 @@ preview, explicit approval, and undo/redo.
   chat invalidates the preview, closes the surface, and discards any late worker result. A committed
   multi-file patch set has **no undo or redo in the GUI**: the Patch Review `undo_button` and
   `redo_button` remain disabled whenever the approved artifact has a `set_hash`.
+- Bounded image analysis: the **Analyze Image** button lets you select one PNG or JPEG, name the
+  provider, and explicitly approve sending that image to that provider. Images are sent to the
+  chosen provider; no local OCR is performed. STEWARD strips EXIF/GPS metadata before sending and
+  displays only the returned analysis. Refusal sends nothing; the result is never executed, saved,
+  ingested, or turned into a file operation.
 - Scout RAG: persistent ChromaDB knowledge index with document ingestion, 500-character
   overlapping chunks, semantic retrieval, and source/content snippets in chat.
 - Code context: an explicitly selected project root can be indexed in a separate persistent
@@ -157,10 +162,11 @@ first startup. Back up the AppData database/key pair; they are not recoverable f
 python -m unittest discover -v
 python test_validator.py
 ```
-614 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
+682 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
 HTTP 404 accounting), undo/redo, credential rotation/recovery, migration safety, daemon
 concurrency, generation-safe scheduled scans, bounded Cortex memory, provider-backed text-only
-Syntax, document RAG, bounded read-only code indexing/retrieval and static dependency-graph
+Syntax, bounded consented image analysis, document RAG, bounded read-only code indexing/retrieval
+and static dependency-graph
 expansion, GUI lifecycle, no-overwrite filesystem publication, whole-plan collision preflight,
 partial-outcome journal truthfulness, durable journal recovery, cross-process journal serialization,
 strict bounded read-only filesystem reports, bounded duplicate hashing, bound batch-move

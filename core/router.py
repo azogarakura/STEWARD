@@ -23,6 +23,7 @@ class APIManager:
         required_tier: str = None,
         require_tools: bool = False,
         tools: Optional[List[Dict[str, Any]]] = None,
+        provider_name: Optional[str] = None,
     ) -> dict:
         """Route to the fastest eligible provider for this agent and return JSON."""
         started = time.perf_counter()
@@ -38,6 +39,10 @@ class APIManager:
             and not self._is_cooling_down(provider.get("cooldown_until"), now)
             and self._matches_tier(provider.get("intelligence_tier"), required_tier)
             and (not needs_tool_support or bool(provider.get("supports_tools")))
+            and (
+                provider_name is None
+                or provider.get("name") == provider_name
+            )
         ]
         eligible.sort(key=self._speed_score)
 

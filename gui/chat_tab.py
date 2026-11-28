@@ -6,7 +6,7 @@ and emits real-time events to the LiveFeedWidget.
 """
 
 import customtkinter as ctk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, simpledialog
 import json
 import queue
 import threading
@@ -268,6 +268,19 @@ class ChatTab(ctk.CTkFrame):
         )
         title.pack(side="left")
 
+        self.image_analysis_btn = ctk.CTkButton(
+            header,
+            text="Analyze Image",
+            width=112,
+            height=28,
+            corner_radius=8,
+            font=("Nunito", 11, "bold"),
+            fg_color="#4A4A5A",
+            hover_color="#5A5A5A",
+            command=self._analyze_image,
+        )
+        self.image_analysis_btn.pack(side="right", padx=(0, 8))
+
         self.code_index_btn = ctk.CTkButton(
             header,
             text="Code Index",
@@ -475,6 +488,52 @@ class ChatTab(ctk.CTkFrame):
             schedule_if_epoch=self._safe_after_if_epoch,
         )
         self._patch_review_dialog = dialog
+
+    def _analyze_image(self):
+        """Analyze one user-selected image after per-image provider consent."""
+        path = filedialog.askopenfilename(
+            title="Select image for analysis",
+            filetypes=(("Images", "*.png *.jpg *.jpeg"),),
+        )
+        if not path:
+            return
+        provider_name = simpledialog.askstring(
+            "Image Analysis", "Provider name for this image:"
+        )
+        if not provider_name or not provider_name.strip():
+            return
+        prompt = simpledialog.askstring(
+            "Image Analysis", "What should Scout analyze in this image?"
+        )
+        if not prompt or not prompt.strip():
+            return
+        approved = messagebox.askyesno(
+            "Send image to provider?",
+            f"Send this image to {provider_name.strip()}?\n\n"
+            "The image is sent to that provider. No local OCR is performed.",
+        )
+        if not approved:
+            self._add_bubble(
+                "STEWARD", "Image analysis cancelled. Nothing was sent.", TEXT_MUTED
+            )
+            return
+        try:
+            with open(path, "rb") as handle:
+                image_bytes = handle.read(8 * 1024 * 1024 + 1)
+            from agents.rag_agent import RAGAgent
+
+            answer = RAGAgent.analyze_image(
+                self.supervisor.api_manager,
+                image_bytes,
+                prompt,
+                provider_name.strip(),
+                True,
+            )
+            self._add_bubble("Scout", answer, NEON_BLUE)
+        except Exception as exc:
+            self._add_bubble(
+                "STEWARD", f"Image analysis failed: {exc}", TEXT_MUTED, state="ERROR"
+            )
 
     def _show_code_index_dialog(self):
         """Show explicit root selection and index/status/clear controls."""
