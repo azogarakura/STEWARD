@@ -292,6 +292,13 @@ D1-I1 pure MCP resource admission (not user-integrated): explicit server identit
   refuses and clears pending review state. A new proposal may replace only an unapproved preview;
   it cannot strand an approved artifact. Content recovery is scoped to the selected workspace
   fingerprint so one workspace cannot undo another workspace's operation.
+- Schema-v2 ordered multi-file patch sets are committed as one reviewed operation. The Patch Review
+  GUI intentionally provides no undo or redo for a committed set: when the artifact carries a
+  `set_hash`, `undo_button` and `redo_button` are disabled. Recovery evidence and manual review are
+  required instead. An external edit made after approval causes the set to fail; already-published
+  targets are compensated only when their current bytes and identity prove the approved post-image.
+  A target whose bytes match neither the approved pre-image nor post-image is never overwritten by
+  compensation and is reported as `rollback_uncertain`.
 
 ## ChromaDB lifecycle rules
 - RAGAgent and CodeIndexAgent own their persistent ChromaDB clients. Reinitialization closes the

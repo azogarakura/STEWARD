@@ -27,7 +27,9 @@ preview, explicit approval, and undo/redo.
   distinct epoch-bound, single-use approval before applying. Approvals bind the plan, workspace
   fingerprint, source/output hashes, exact-diff SHA-256, and immutable artifact SHA-256. Proposal
   and apply run off the Tk main thread in one bounded worker slot; closing the dialog or clearing
-  chat invalidates the preview, closes the surface, and discards any late worker result.
+  chat invalidates the preview, closes the surface, and discards any late worker result. A committed
+  multi-file patch set has **no undo or redo in the GUI**: the Patch Review `undo_button` and
+  `redo_button` remain disabled whenever the approved artifact has a `set_hash`.
 - Scout RAG: persistent ChromaDB knowledge index with document ingestion, 500-character
   overlapping chunks, semantic retrieval, and source/content snippets in chat.
 - Code context: an explicitly selected project root can be indexed in a separate persistent

@@ -315,7 +315,6 @@ class PatchSetEndToEndTests(unittest.TestCase):
                 content = handle.read()
             self.assertEqual(expected_hash, _sha256(content))
 
-    @unittest.expectedFailure
     def test_external_change_after_approval_refuses_whole_set(self):
         proposal = self._propose()
         approval = self._approve(proposal)
@@ -323,9 +322,43 @@ class PatchSetEndToEndTests(unittest.TestCase):
         third = os.path.join(self.workspace, self.paths[2])
         with open(third, "ab") as handle:
             handle.write(b"# external drift\n")
+        with open(third, "rb") as handle:
+            external_bytes = handle.read()
         result = self._apply(approval)
+        after = self._snapshot()
         self.assertEqual("failed", result["state"])
-        self.assertEqual(before, self._snapshot())
+        self.assertEqual(before[self.paths[0]], after[self.paths[0]])
+        self.assertEqual(before[self.paths[1]], after[self.paths[1]])
+        with open(third, "rb") as handle:
+            self.assertEqual(external_bytes, handle.read())
+
+    def test_rollback_refuses_to_overwrite_unrelated_external_bytes(self):
+        proposal = self._propose()
+        approval = self._approve(proposal)
+        target_one = os.path.join(self.workspace, self.paths[0])
+        target_two = os.path.join(self.workspace, self.paths[1])
+        real_replace = os.replace
+        external = b"# unrelated external edit\n"
+
+        def fail_second(source, destination):
+            if destination == target_two:
+                with open(target_one, "ab") as handle:
+                    handle.write(external)
+                raise OSError("replacement primitive failed")
+            return real_replace(source, destination)
+
+        with mock.patch("agents.patch_applier.os.replace", side_effect=fail_second):
+            result = self._apply(approval)
+        self.assertEqual("uncertain", result["state"])
+        with open(self.journal, "r", encoding="utf-8") as handle:
+            journal = json.load(handle)
+        self.assertEqual(
+            "rollback_uncertain", journal[-1]["files"][0]["state"]
+        )
+        with open(target_one, "rb") as handle:
+            final_bytes = handle.read()
+        self.assertTrue(final_bytes.endswith(external))
+        self.assertNotEqual(self.sources[self.paths[0]], final_bytes)
 
     def test_failed_replacement_restores_first_target_and_leaves_third(self):
         proposal = self._propose()
