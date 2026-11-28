@@ -3,7 +3,9 @@
 import base64
 import io
 import struct
+import threading
 import unittest
+import hashlib
 from unittest import mock
 
 from PIL import Image
@@ -52,6 +54,14 @@ class ImageAdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "4096px"):
                 RAGAgent.prepare_image(_png(size=(3, 2)))
 
+    def test_transparent_pixels_are_composited_over_white(self):
+        output = io.BytesIO()
+        Image.new("RGBA", (1, 1), (0, 0, 0, 0)).save(output, format="PNG")
+        prepared = RAGAgent.prepare_image(output.getvalue())
+        with Image.open(io.BytesIO(prepared["bytes"])) as image:
+            self.assertEqual("RGB", image.mode)
+            self.assertEqual((255, 255, 255), image.getpixel((0, 0)))
+
     def test_seeded_gps_exif_is_absent_from_outbound_bytes(self):
         header = b"II" + struct.pack("<HI", 42, 8)
         ifd0 = (
@@ -81,10 +91,45 @@ class ImageAdmissionTests(unittest.TestCase):
 
 
 class ImageAnalysisTests(unittest.TestCase):
+    @staticmethod
+    def _consent(image_bytes, provider_name="Named"):
+        return {
+            "image_sha256": hashlib.sha256(image_bytes).hexdigest(),
+            "provider_name": provider_name,
+        }
+
     def test_consent_refusal_sends_zero_provider_requests(self):
         api = mock.Mock()
+        for consent in (False, True):
+            with self.assertRaisesRegex(ValueError, "consent"):
+                RAGAgent.analyze_image(api, _png(), "describe", "Named", consent)
+        api.route_request.assert_not_called()
+
+    def test_extra_consent_key_refuses_before_provider_request(self):
+        api = mock.Mock()
+        image = _png()
+        consent = self._consent(image)
+        consent["extra"] = "not allowed"
         with self.assertRaisesRegex(ValueError, "consent"):
-            RAGAgent.analyze_image(api, _png(), "describe", "Named", False)
+            RAGAgent.analyze_image(api, image, "describe", "Named", consent)
+        api.route_request.assert_not_called()
+
+    def test_digest_mismatch_refuses_before_provider_request(self):
+        api = mock.Mock()
+        image = _png()
+        consent = self._consent(image)
+        consent["image_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "selected image"):
+            RAGAgent.analyze_image(api, image, "describe", "Named", consent)
+        api.route_request.assert_not_called()
+
+    def test_provider_mismatch_refuses_before_provider_request(self):
+        api = mock.Mock()
+        image = _png()
+        with self.assertRaisesRegex(ValueError, "named provider"):
+            RAGAgent.analyze_image(
+                api, image, "describe", "Named", self._consent(image, "Other")
+            )
         api.route_request.assert_not_called()
 
     def test_analysis_uses_multimodal_shape_and_exact_named_provider(self):
@@ -92,7 +137,10 @@ class ImageAnalysisTests(unittest.TestCase):
         api.route_request.return_value = {
             "choices": [{"message": {"content": "A blue rectangle."}}]
         }
-        answer = RAGAgent.analyze_image(api, _png(), "describe", "Named", True)
+        image = _png()
+        answer = RAGAgent.analyze_image(
+            api, image, "describe", "Named", self._consent(image)
+        )
         self.assertEqual("A blue rectangle.", answer)
         kwargs = api.route_request.call_args.kwargs
         self.assertEqual("Named", kwargs["provider_name"])
@@ -107,16 +155,22 @@ class ImageAnalysisTests(unittest.TestCase):
         api.route_request.return_value = {
             "choices": [{"message": {"content": "text", "tool_calls": [{"id": "x"}]}}]
         }
+        image = _png()
         with self.assertRaisesRegex(ValueError, "call a tool"):
-            RAGAgent.analyze_image(api, _png(), "describe", "Named", True)
+            RAGAgent.analyze_image(
+                api, image, "describe", "Named", self._consent(image)
+            )
 
     def test_response_text_is_bounded(self):
         api = mock.Mock()
         api.route_request.return_value = {
             "choices": [{"message": {"content": "x" * (RAGAgent.MAX_IMAGE_RESPONSE_CHARS + 1)}}]
         }
+        image = _png()
         with self.assertRaisesRegex(ValueError, "16000-character"):
-            RAGAgent.analyze_image(api, _png(), "describe", "Named", True)
+            RAGAgent.analyze_image(
+                api, image, "describe", "Named", self._consent(image)
+            )
 
     def test_analysis_is_read_only_and_never_ingests(self):
         api = mock.Mock()
@@ -125,10 +179,13 @@ class ImageAnalysisTests(unittest.TestCase):
         }
         agent = object.__new__(RAGAgent)
         agent.collection = mock.Mock()
+        image = _png()
         with mock.patch.object(RAGAgent, "ingest_file") as ingest, \
              mock.patch.object(RAGAgent, "add_document") as add, \
              mock.patch.object(RAGAgent, "ingest_directory") as ingest_dir:
-            RAGAgent.analyze_image(api, _png(), "describe", "Named", True)
+            RAGAgent.analyze_image(
+                api, image, "describe", "Named", self._consent(image)
+            )
         ingest.assert_not_called()
         add.assert_not_called()
         ingest_dir.assert_not_called()
@@ -169,3 +226,74 @@ class ImageAnalysisTests(unittest.TestCase):
             agent = FileAgent()
             names = {item["function"]["name"] for item in agent._get_tool_definitions()}
         self.assertEqual(13, len(names))
+
+
+class ImageAnalysisWorkerTests(unittest.TestCase):
+    def make_chat(self):
+        from gui.chat_tab import ChatTab
+
+        chat = ChatTab.__new__(ChatTab)
+        chat._conversation_epoch = 0
+        chat._conversation_lock = threading.RLock()
+        chat._image_analysis_in_flight = False
+        chat.supervisor = mock.Mock()
+        chat.image_analysis_btn = mock.Mock()
+        chat._add_bubble = mock.Mock()
+        chat._safe_after = lambda callback: callback() or True
+        return chat
+
+    @staticmethod
+    def patch_dialogs():
+        return (
+            mock.patch("gui.chat_tab.filedialog.askopenfilename", return_value="image.png"),
+            mock.patch("gui.chat_tab.simpledialog.askstring", side_effect=["Named", "describe"]),
+            mock.patch("gui.chat_tab.messagebox.askyesno", return_value=True),
+            mock.patch("builtins.open", mock.mock_open(read_data=b"image-bytes")),
+        )
+
+    def test_analysis_runs_off_main_and_second_click_is_refused(self):
+        chat = self.make_chat()
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def analyze(*args):
+            calls.append(threading.current_thread())
+            started.set()
+            release.wait(1)
+            return "answer"
+
+        with self.patch_dialogs()[0], self.patch_dialogs()[1], self.patch_dialogs()[2], self.patch_dialogs()[3], \
+             mock.patch("agents.rag_agent.RAGAgent.analyze_image", side_effect=analyze):
+            chat._analyze_image()
+            self.assertTrue(started.wait(1))
+            chat._analyze_image()
+            release.set()
+            for thread in list(calls):
+                thread.join(1)
+        self.assertEqual(1, len(calls))
+        self.assertIsNot(calls[0], threading.current_thread())
+        chat.image_analysis_btn.configure.assert_any_call(state="disabled")
+        chat.image_analysis_btn.configure.assert_any_call(state="normal")
+
+    def test_stale_epoch_publishes_nothing(self):
+        chat = self.make_chat()
+        release = threading.Event()
+        finished = threading.Event()
+
+        def analyze(*args):
+            release.wait(1)
+            return "late answer"
+
+        with self.patch_dialogs()[0], self.patch_dialogs()[1], self.patch_dialogs()[2], self.patch_dialogs()[3], \
+             mock.patch("agents.rag_agent.RAGAgent.analyze_image", side_effect=analyze):
+            chat._analyze_image()
+            chat._conversation_epoch += 1
+            release.set()
+            for thread in threading.enumerate():
+                if thread.name == "steward-image-analysis":
+                    thread.join(1)
+                    finished.set()
+                    break
+            self.assertTrue(finished.is_set())
+        chat._add_bubble.assert_not_called()

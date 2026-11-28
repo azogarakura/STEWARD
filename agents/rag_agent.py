@@ -143,7 +143,13 @@ class RAGAgent:
                     raise ValueError("Image dimensions exceed the 4096px per-side limit")
                 image.verify()
             with Image.open(BytesIO(image_bytes)) as image:
-                pixels = image.convert("RGB")
+                if "A" in image.getbands():
+                    background = Image.new("RGBA", image.size, (255, 255, 255, 255))
+                    pixels = Image.alpha_composite(
+                        background, image.convert("RGBA")
+                    ).convert("RGB")
+                else:
+                    pixels = image.convert("RGB")
                 stripped = Image.new("RGB", pixels.size)
                 stripped.putdata(list(pixels.getdata()))
                 output = BytesIO()
@@ -172,10 +178,21 @@ class RAGAgent:
     @staticmethod
     def analyze_image(api_manager, image_bytes, prompt, provider_name, consent):
         """Analyze one approved image through exactly the named provider."""
-        if consent is not True:
-            raise ValueError("Explicit consent is required for this image and provider")
         if not isinstance(provider_name, str) or not provider_name.strip():
             raise ValueError("A named provider is required for image analysis")
+        if not isinstance(image_bytes, (bytes, bytearray)):
+            raise ValueError("Image data must be bytes")
+        if not isinstance(consent, dict) or set(consent) != {
+            "image_sha256", "provider_name"
+        }:
+            raise ValueError("Explicit consent is required for this image and provider")
+        image_bytes = bytes(image_bytes)
+        import hashlib
+
+        if consent["image_sha256"] != hashlib.sha256(image_bytes).hexdigest():
+            raise ValueError("Image consent does not match the selected image")
+        if consent["provider_name"] != provider_name:
+            raise ValueError("Image consent does not match the named provider")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("An image analysis prompt is required")
         prepared = RAGAgent.prepare_image(image_bytes)

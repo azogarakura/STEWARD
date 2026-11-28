@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, simpledialog
 import json
 import queue
 import threading
+import hashlib
 import logging
 import math
 import os
@@ -491,6 +492,8 @@ class ChatTab(ctk.CTkFrame):
 
     def _analyze_image(self):
         """Analyze one user-selected image after per-image provider consent."""
+        if getattr(self, "_image_analysis_in_flight", False):
+            return
         path = filedialog.askopenfilename(
             title="Select image for analysis",
             filetypes=(("Images", "*.png *.jpg *.jpeg"),),
@@ -502,6 +505,7 @@ class ChatTab(ctk.CTkFrame):
         )
         if not provider_name or not provider_name.strip():
             return
+        provider_name = provider_name.strip()
         prompt = simpledialog.askstring(
             "Image Analysis", "What should Scout analyze in this image?"
         )
@@ -509,7 +513,7 @@ class ChatTab(ctk.CTkFrame):
             return
         approved = messagebox.askyesno(
             "Send image to provider?",
-            f"Send this image to {provider_name.strip()}?\n\n"
+            f"Send this image to {provider_name}?\n\n"
             "The image is sent to that provider. No local OCR is performed.",
         )
         if not approved:
@@ -520,20 +524,53 @@ class ChatTab(ctk.CTkFrame):
         try:
             with open(path, "rb") as handle:
                 image_bytes = handle.read(8 * 1024 * 1024 + 1)
-            from agents.rag_agent import RAGAgent
-
-            answer = RAGAgent.analyze_image(
-                self.supervisor.api_manager,
-                image_bytes,
-                prompt,
-                provider_name.strip(),
-                True,
-            )
-            self._add_bubble("Scout", answer, NEON_BLUE)
         except Exception as exc:
             self._add_bubble(
                 "STEWARD", f"Image analysis failed: {exc}", TEXT_MUTED, state="ERROR"
             )
+            return
+        consent = {
+            "image_sha256": hashlib.sha256(image_bytes).hexdigest(),
+            "provider_name": provider_name,
+        }
+        request_epoch = getattr(self, "_conversation_epoch", 0)
+        self._image_analysis_in_flight = True
+        self.image_analysis_btn.configure(state="disabled")
+
+        def worker():
+            try:
+                from agents.rag_agent import RAGAgent
+
+                answer = RAGAgent.analyze_image(
+                    self.supervisor.api_manager,
+                    image_bytes,
+                    prompt,
+                    provider_name,
+                    consent,
+                )
+                error = None
+            except Exception as exc:
+                answer = None
+                error = exc
+
+            def publish():
+                self._image_analysis_in_flight = False
+                self.image_analysis_btn.configure(state="normal")
+                if error is not None:
+                    self._add_bubble(
+                        "STEWARD",
+                        f"Image analysis failed: {error}",
+                        TEXT_MUTED,
+                        state="ERROR",
+                    )
+                else:
+                    self._add_bubble("Scout", answer, NEON_BLUE)
+
+            self._safe_after_if_epoch(publish, request_epoch)
+
+        threading.Thread(
+            target=worker, name="steward-image-analysis", daemon=True
+        ).start()
 
     def _show_code_index_dialog(self):
         """Show explicit root selection and index/status/clear controls."""
@@ -717,6 +754,7 @@ class ChatTab(ctk.CTkFrame):
             self._conversation_epoch = getattr(self, "_conversation_epoch", 0) + 1
             self._general_chat_history = []
             self._processing = False
+            self._image_analysis_in_flight = False
             # Invalidate a pending or in-flight preview in the same critical
             # section that publishes the new conversation generation. This
             # prevents a newer preview started immediately after Clear from
@@ -755,6 +793,9 @@ class ChatTab(ctk.CTkFrame):
         chat_entry = getattr(self, "chat_entry", None)
         if chat_entry is not None:
             chat_entry.bind("<Return>", lambda e: self.send_chat())
+        image_analysis_btn = getattr(self, "image_analysis_btn", None)
+        if image_analysis_btn is not None:
+            image_analysis_btn.configure(state="normal")
 
     def _conversation_state_lock(self):
         """Return the lock protecting Cortex epoch and conversation history."""
