@@ -129,6 +129,54 @@ Enforcement status `2` means **Enforced**; user-mode enforcement is off.
 
 RAM and elevation costs are assessed comparatively in Phase 3.
 
+### Phase 2 — AppContainer feasibility probe
+
+The probe used an external temporary Python/`ctypes` helper and only the
+OS-supplied `where.exe`, `ping.exe`, and `cmd.exe`. No repository code, model
+output, patch target, or generated content was executed. The helper was outside
+the repository and was removed after the run.
+
+The host allowed the native create call to report success, but the same profile
+name could not be SID-derived or deleted by the native API, with no OS error
+reported. Exact generated-name checks of the canonical AppContainer mapping and
+package-profile locations found no residue. Because a complete profile
+lifecycle could not be established, the boundary self-test stopped before any
+AppContainer child launch.
+
+| Probe | Result | Pasted evidence |
+|---|---|---|
+| 1. Profile create and SID derive | **FAIL** | `P1_RESULT=PASS created=True error=0`; `P1_SID=FAIL derive error=0`; `PROBE_DELETE=FAIL error=0`. The create half succeeded, but the required SID derivation did not. |
+| 2. Restricted child launch, zero capabilities | **UNDETERMINED** | `PROBE_STOPPED=21` before `CreateProcessW`; no AppContainer child was launched. |
+| 3. No network, behavioral proof | **UNDETERMINED** | No `ping.exe` AppContainer child was launched because P1/P2 did not complete. |
+| 4. Refusal of write outside grants | **UNDETERMINED** | No `cmd.exe` AppContainer child was launched; `TEMP_DELETE=PASS absent`. |
+| 5. Job memory/process count/kill-on-close | **UNDETERMINED** | The Job Object was prepared in the helper but no AppContainer child was assigned; no behavioral result is claimed. |
+| 6. Deny child spawning beyond bound | **UNDETERMINED** | No AppContainer child was launched, so the active-process bound was not behaviorally exercised. |
+
+Verbatim terminal evidence from the final bounded attempt:
+
+```text
+PROFILE_NAME=STEWARD.C4ISO2.c186826922c84f008fc97710b6ca42a8
+P1_RESULT=PASS created=True error=0
+P1_SID=FAIL derive error=0
+PROBE_STOPPED=21
+PROFILE_DELETE=FAIL error=0 name=STEWARD.C4ISO2.c186826922c84f008fc97710b6ca42a8
+TEMP_DELETE=PASS absent
+```
+
+Exact post-run checks:
+
+```text
+--- profile residue check ---
+HELPER_EXISTS=False
+```
+
+No generated name was found under the canonical AppContainer mapping key or
+package-profile directory. The native delete call nevertheless returned
+failure; therefore this report does **not** claim deletion was proven. The
+probe stopped rather than trying to launch without a derivable SID or working
+around the failed native lifecycle. These results establish neither safety nor
+infeasibility of a corrected AppContainer implementation.
+
 ## Impact
 
 C4 remains **BACKLOG**, and `ROADMAP.md` is unchanged. The prior study's
@@ -160,5 +208,5 @@ python test_validator.py
 - `python test_validator.py`: **PASS** — 5 passed, 0 failed.
 - Elevation: current token **not elevated**; operator elevation availability **UNDETERMINED**.
 - Feature states: all three **UNDETERMINED(query refused)**.
-- Phase 2 boundary self-test: pending.
+- Phase 2 boundary self-test: **STOPPED** — P1 FAIL (create succeeded but SID derivation failed); P2–P6 UNDETERMINED because no AppContainer child was launched. Exact mapping/profile residue checks were empty; native delete failure is not claimed as successful cleanup.
 
