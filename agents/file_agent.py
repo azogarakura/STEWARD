@@ -990,6 +990,10 @@ Absolute paths supplied by the user or model never bypass this sandbox.
                 if not entry.get("undone", False):
                     continue
                 operation = entry["operation"]
+                if operation == "bulk_cleanup":
+                    return "Cannot redo bulk cleanup (sent to recycle bin)"
+                if operation == "delete":
+                    return "Cannot redo delete (sent to recycle bin)"
                 if operation not in ("move", "rename", "create_folder"):
                     continue
                 source = entry["source"]

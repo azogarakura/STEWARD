@@ -1850,6 +1850,41 @@ class Batch2BTests(unittest.TestCase):
             self.assertIn("Cannot undo delete", result)
             self.assertFalse(agent._operation_log[0]["undone"])
 
+    def test_redo_refuses_at_non_reversible_undone_entry_without_redoing_earlier_move(self):
+        with tempfile.TemporaryDirectory(prefix="steward_2b_redo_boundary_") as tmp:
+            incoming = os.path.join(tmp, "Incoming"); os.makedirs(incoming)
+            sorted_dir = os.path.join(tmp, "Sorted"); os.makedirs(sorted_dir)
+            src = os.path.join(incoming, "moved.txt")
+            dst = os.path.join(sorted_dir, "moved.txt")
+            with open(src, "w", encoding="utf-8") as fh: fh.write("x")
+            agent = self.make_agent(tmp)
+            delete_entry = agent._begin_mutation(
+                "delete", os.path.join(incoming, "deleted.txt")
+            )
+            agent._complete_mutation(delete_entry, "Deleted deleted.txt")
+            self.assertTrue(agent.move_file(src, dst).startswith("Moved"))
+            self.assertIn("Undid move", agent.undo_last())
+            current_delete = next(
+                entry for entry in agent._operation_log
+                if entry["operation"] == "delete"
+            )
+            current_delete["undone"] = True
+            with open(agent.OPERATION_LOG_PATH, "w", encoding="utf-8") as fh:
+                json.dump(agent._operation_log, fh)
+
+            self.assertEqual(agent._operation_log[0]["operation"], "delete")
+            self.assertTrue(agent._operation_log[0]["undone"])
+            self.assertEqual(agent._operation_log[1]["operation"], "move")
+            self.assertTrue(agent._operation_log[1]["undone"])
+            result = agent.redo_last()
+
+            self.assertIn("Cannot redo delete", result)
+            self.assertNotIn("Redid move", result)
+            self.assertTrue(os.path.isfile(src))
+            self.assertFalse(os.path.exists(dst))
+            self.assertTrue(agent._operation_log[0]["undone"])
+            self.assertTrue(agent._operation_log[1]["undone"])
+
     def test_redo_replays_in_original_order(self):
         with tempfile.TemporaryDirectory(prefix="steward_2b_") as tmp:
             incoming = os.path.join(tmp, "Incoming"); os.makedirs(incoming)
