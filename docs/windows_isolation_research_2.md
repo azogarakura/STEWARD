@@ -129,53 +129,55 @@ Enforcement status `2` means **Enforced**; user-mode enforcement is off.
 
 RAM and elevation costs are assessed comparatively in Phase 3.
 
-### Phase 2 — AppContainer feasibility probe
+### Phase 2 — AppContainer feasibility probe (C4-ISO-3 correction)
 
-The probe used an external temporary Python/`ctypes` helper and only the
-OS-supplied `where.exe`, `ping.exe`, and `cmd.exe`. No repository code, model
-output, patch target, or generated content was executed. The helper was outside
-the repository and was removed after the run.
+The corrected probe used an external temporary Python/`ctypes` helper and only
+the OS-supplied `where.exe`, `ping.exe`, and `cmd.exe`. No repository code,
+model output, patch target, or generated content was executed. The helper was
+outside the repository and was removed after the run.
 
-The host allowed the native create call to report success, but the same profile
-name could not be SID-derived or deleted by the native API, with no OS error
-reported. Exact generated-name checks of the canonical AppContainer mapping and
-package-profile locations found no residue. Because a complete profile
-lifecycle could not be established, the boundary self-test stopped before any
-AppContainer child launch.
+The C4-ISO-2 diagnosis was a harness defect. Microsoft documents all three
+`userenv.dll` profile APIs as returning `HRESULT`; the earlier helper treated
+`GetLastError()` as their result and used undeclared 64-bit out-pointers. The
+corrected helper declares `argtypes` and `restype` for every native call,
+uses `ctypes.HRESULT` for the profile APIs, allocates `c_void_p()` SID
+out-parameters, renders with `ConvertSidToStringSidW`, and frees the SID
+returned by each profile API with `FreeSid` (the allocator documented for both
+`CreateAppContainerProfile` and `DeriveAppContainerSidFromAppContainerName`).
+The `LocalFree` allocator is used only for the string returned by
+`ConvertSidToStringSidW`.
+
+The profile lifecycle succeeded. `CreateAppContainerProfile`, SID derivation,
+and deletion each returned `HRESULT 0x00000000`; the rendered SID had the
+expected `S-1-15-2-*` AppContainer authority. This confirms the hypothesis
+that the prior reported failures were artifacts of checking Win32 last-error
+state instead of the APIs' HRESULT return values.
 
 | Probe | Result | Pasted evidence |
 |---|---|---|
-| 1. Profile create and SID derive | **FAIL** | `P1_RESULT=PASS created=True error=0`; `P1_SID=FAIL derive error=0`; `PROBE_DELETE=FAIL error=0`. The create half succeeded, but the required SID derivation did not. |
-| 2. Restricted child launch, zero capabilities | **UNDETERMINED** | `PROBE_STOPPED=21` before `CreateProcessW`; no AppContainer child was launched. |
-| 3. No network, behavioral proof | **UNDETERMINED** | No `ping.exe` AppContainer child was launched because P1/P2 did not complete. |
-| 4. Refusal of write outside grants | **UNDETERMINED** | No `cmd.exe` AppContainer child was launched; `TEMP_DELETE=PASS absent`. |
-| 5. Job memory/process count/kill-on-close | **UNDETERMINED** | The Job Object was prepared in the helper but no AppContainer child was assigned; no behavioral result is claimed. |
-| 6. Deny child spawning beyond bound | **UNDETERMINED** | No AppContainer child was launched, so the active-process bound was not behaviorally exercised. |
+| 1. Profile create and SID derive | **PASS** | `P1_CREATE=PASS hr=0x00000000`; `P1_DERIVE=PASS hr=0x00000000`; rendered SID `S-1-15-2-2601141225-4190503039-3833713544-4151506581-384051926-26440399-467271451`. |
+| 2. Restricted child launch, zero capabilities | **UNDETERMINED** | `ATTR_OK`, then `CreateProcessW` returned Win32 error 87 (`ERROR_INVALID_PARAMETER`); no restricted child ran. The attribute list used `STARTUPINFOEXW`, `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (`0x00020009`), a `SECURITY_CAPABILITIES` structure carrying the AppContainer SID, zero capabilities, and `EXTENDED_STARTUPINFO_PRESENT`. |
+| 3. No network, behavioral proof | **UNDETERMINED** | The `ping.exe` launch reached `CreateProcessW` but failed with Win32 error 87; no AppContainer `ping.exe` child ran, so denial is not claimed. |
+| 4. Refusal of write outside grants | **UNDETERMINED** | The `cmd.exe` write attempt reached `CreateProcessW` but failed with Win32 error 87; no restricted child ran, so refusal is not claimed. |
+| 5. Job memory/process count/kill-on-close | **UNDETERMINED** | The corrected helper prepared a Job Object with an active-process limit and memory limit, but `CreateProcessW` failed before a child could be assigned and exercised. |
+| 6. Deny child spawning beyond bound | **UNDETERMINED** | The corrected helper prepared an active-process bound, but `CreateProcessW` failed before a descendant could be attempted; no bound behavior is claimed. |
 
-Verbatim terminal evidence from the final bounded attempt:
-
-```text
-PROFILE_NAME=STEWARD.C4ISO2.c186826922c84f008fc97710b6ca42a8
-P1_RESULT=PASS created=True error=0
-P1_SID=FAIL derive error=0
-PROBE_STOPPED=21
-PROFILE_DELETE=FAIL error=0 name=STEWARD.C4ISO2.c186826922c84f008fc97710b6ca42a8
-TEMP_DELETE=PASS absent
-```
-
-Exact post-run checks:
+Verbatim terminal evidence from the corrected bounded attempt:
 
 ```text
---- profile residue check ---
-HELPER_EXISTS=False
+P1_CREATE=PASS hr=0x00000000 name=STEWARD.C4ISO3.ed519aecc34f4ed9acba925a9d360bc8
+P1_DERIVE=PASS hr=0x00000000 sid=S-1-15-2-2601141225-4190503039-3833713544-4151506581-384051926-26440399-467271451
+ATTR_OK
+P2_RESTRICTED_CHILD=FAIL error=OSError(22, 'The parameter is incorrect.', None, 87)
+PROFILE_DELETE=PASS hr=0x00000000 name=STEWARD.C4ISO3.ed519aecc34f4ed9acba925a9d360bc8
 ```
 
-No generated name was found under the canonical AppContainer mapping key or
-package-profile directory. The native delete call nevertheless returned
-failure; therefore this report does **not** claim deletion was proven. The
-probe stopped rather than trying to launch without a derivable SID or working
-around the failed native lifecycle. These results establish neither safety nor
-infeasibility of a corrected AppContainer implementation.
+The delete call returned `S_OK` (`0x00000000`), so profile cleanup succeeded;
+the helper was then removed. The profile result is therefore corrected from
+FAIL to PASS, while criterion 1 remains UNDETERMINED because the required
+behavioral child boundary was not established. Win32 error 87 identifies a
+harness/API-contract problem in this run, not an observed host or policy
+refusal; no App Control policy block was observed.
 
 ### Phase 3 — comparative re-assessment
 
