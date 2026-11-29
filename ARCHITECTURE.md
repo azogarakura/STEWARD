@@ -2,7 +2,10 @@
 
 Read this FIRST. It exists so no session ever re-discovers the system by reading 15 files.
 
-## System in one paragraph
+## Release CI boundary
+
+The Windows release workflow builds from the pinned `windows-2022` runner and treats the built `dist/STEWARD` tree as a trust boundary: a dedicated blocking step calls `assert_output_excludes_forbidden` and must succeed before Inno Setup can compile the installer, so credential-bearing or user-data artifacts cannot reach a release. Tag pushes publish the installer through a least-privilege release job; manual workflow runs upload the installer as an artifact instead.
+
 Desktop AI file organizer. CustomTkinter GUI (`main.py` -> `gui/main_window.py`) drives a
 Supervisor (`agents/supervisor.py`) that classifies intent, a Router (`core/router.py`) that
 picks a provider, a FileAgent (`agents/file_agent.py`) that previews, gets approval for, and

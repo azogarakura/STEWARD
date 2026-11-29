@@ -48,6 +48,13 @@ class PackagingExclusionTests(unittest.TestCase):
         self.assertFalse(is_allowed_data_path("customtkinter/__init__.py"))
         self.assertFalse(is_allowed_data_path("chromadb/api"))
 
+    def test_workflow_checks_exclusion_gate_before_iscc(self):
+        """This is an ORDERING guard on workflow text, not an actual CI run."""
+        workflow = (Path(__file__).parent / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+        gate = workflow.index("assert_output_excludes_forbidden('dist/STEWARD')")
+        compile_step = workflow.index("ISCC.exe packaging\\installer.iss")
+        self.assertLess(gate, compile_step)
+
     def test_scanner_rejects_a_credential_bearing_output(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

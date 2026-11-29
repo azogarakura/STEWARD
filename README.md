@@ -180,6 +180,17 @@ no network access, telemetry, auto-update, or seeding/writing of `%APPDATA%\STEW
 Uninstall removes the installed application directory but **preserves** the user's
 `%APPDATA%\STEWARD` database, key, and other user data.
 
+### Tag-driven Windows release
+
+The GitHub Actions workflow `.github/workflows/build-windows.yml` runs on `windows-2022`. It builds
+the onedir application, performs the blocking credential exclusion gate, compiles the Inno Setup
+installer, and publishes `STEWARD-Setup-*.exe` only for a pushed `v*` tag. A manual
+`workflow_dispatch` run uploads the installer as a build artifact and does not publish a release.
+A release exists only after the tag is pushed and the workflow completes successfully.
+
+**RELEASE NOTE:** The first run requires network access because the ChromaDB MiniLM embedding
+model is not bundled with the installer; it is downloaded to the user cache on first use.
+
 ## Tests
 ```
 python -m unittest discover -v
