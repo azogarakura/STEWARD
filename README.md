@@ -28,21 +28,16 @@
 ## What is STEWARD
 
 STEWARD is a Windows desktop application for organizing files through natural-language requests. It routes each request to an appropriate specialist, previews the proposed changes, and requires explicit approval before anything is written. File operations stay inside a bounded sandbox, are journaled, and support undo or redo where the operation is reversible.
-## Screenshots
+## Interface
 
-Screenshots are **outstanding**. The following views still need to be captured; no placeholder image is presented as a real screenshot.
+STEWARD is a single desktop window, and the table below describes its surfaces.
 
-| View | Capture needed |
-|---|---|
-| Chat | Main chat window, specialist response, and approval preview |
-| Organizer preview | Per-file preview table with selection and execution controls |
-| Patch Review diff | Workspace/target picker and exact-diff preview |
-| API Hub | Provider list, assignment controls, and credential rotation |
-
-<!-- TODO: capture — Chat -->
-<!-- TODO: capture — Organizer preview -->
-<!-- TODO: capture — Patch Review diff -->
-<!-- TODO: capture — API Hub -->
+| Surface | What it shows | Controls |
+|---|---|---|
+| Chat | Chat and routing, specialist responses, and approval previews | Patch Review, Code Index, and Analyze Image in the header |
+| Organizer | A per-file preview table and undo/redo history | Checkboxes, execute, and an undo/redo timeline |
+| Patch Review | Exact diffs for an explicitly selected workspace and Python file or files | Exact-diff review and approval-gated apply |
+| API Hub | Provider list, assignment, discovery, and credential rotation | Add, validate, discover, enable, assign, and rotate provider credentials |
 ## Features
 
 | Capability | What it does | Boundary |
