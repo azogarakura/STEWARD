@@ -179,6 +179,72 @@ behavioral child boundary was not established. Win32 error 87 identifies a
 harness/API-contract problem in this run, not an observed host or policy
 refusal; no App Control policy block was observed.
 
+### Phase 2 — C4-ISO-4 restricted-child launch correction
+
+The C4-ISO-4 external helper corrected the launch contract and demonstrated that a
+zero-capability AppContainer child can be created. It used only `cmd.exe` and the
+child's `whoami` invocation; no repository code, model output, patch target, or
+generated content was executed. The helper lived outside the repository and was
+removed after each run.
+
+Two harness defects had to be corrected before the launch could be tested. First,
+`CreateAppContainerProfile` has six parameters, including the capability-array
+pointer and capability count; the earlier four-argument declaration caused
+`E_INVALIDARG` (`0x80070057`). Second, `STARTUPINFOEXW.StartupInfo.cb` must be the
+size of the complete extended structure, not the base `STARTUPINFOW` size. The
+attribute-list buffer, `SECURITY_CAPABILITIES` structure, and SID allocation were
+also retained in one scope through `CreateProcessW`.
+
+The corrected structure values were:
+
+```text
+SIZEOF_STARTUPINFOW 104
+SIZEOF_SECURITY_CAPABILITIES 24
+SIZEOF_STARTUPINFOEXW 112
+STARTUPINFOEX_CB 112
+```
+
+The two-call attribute-list size query returned size 48 and raw error 122
+(`ERROR_INSUFFICIENT_BUFFER`), as required. Attribute-list initialization and
+`UpdateProcThreadAttribute` both returned true. The zero-capability
+`SECURITY_CAPABILITIES` used a non-NULL AppContainer SID, NULL capability list,
+and capability count zero. The child was launched with a full application name,
+mutable command line, `EXTENDED_STARTUPINFO_PRESENT`, and current directory
+`C:\Windows\System32`.
+
+The successful launch evidence was:
+
+```text
+P1_CREATE hr=0x00000000
+P1_DERIVE hr=0x00000000 sid=S-1-15-2-2669650993-3203857754-58038632-2435696125-3506210543-376399526-3195712011
+CREATEPROCESS True raw_win32_error 0 pid 21336
+CHILD_PID 21336
+CHILD_EXIT_CODE 0
+CHILD_STDOUT: USER INFORMATION / SID S-1-5-21-3640953120-1726909942-1407588585-1001
+CHILD_STDERR: <empty>
+PROFILE_DELETE hr=0x00000000
+```
+
+An earlier launch that inherited the STEWARD working directory also succeeded at
+`CreateProcessW` but the child exited 1 with `The current directory is invalid.`
+That observation is consistent with an AppContainer denial of the host working
+directory, but it is not counted as the formal write-refusal probe.
+
+The child's own `whoami /user` output reports the user SID because an
+AppContainer token retains the user identity while restricting it. The child's
+own `whoami /groups` output independently reported `Mandatory Label\\Low
+Mandatory Level` (`S-1-16-4096`) and showed parent groups such as
+`BUILTIN\\Administrators` as `Group used for deny only`. The rendered
+`S-1-15-2-*` identity was the SID supplied to `SECURITY_CAPABILITIES` in the
+launch attribute. Together, these observations establish that a restricted
+low-integrity child launched under the requested AppContainer identity; they do
+not establish filesystem or network denial.
+
+Profile cleanup returned `0x00000000`. The exact `STEWARD.C4ISO4.*` profile-name
+mapping check found no residue after cleanup. No App Control or policy block was
+observed. The former error 87 was a helper parameter/lifetime defect, not a host
+or policy failure.
+
 ### Phase 3 — comparative re-assessment
 
 Status meanings: **PASS** means the mechanism and host evidence support this
