@@ -100,9 +100,9 @@ C4-I1 pure healing controller (not user-integrated): injected executor + injecte
   controller starts no process, applies no patch, and may only request that a
   proposal enter the existing C3 single-use exact-diff approval gate. No executor,
   sandbox, GUI wiring, or provider call exists; C4 remains BACKLOG.
-C4-ISO isolation decision (research only): `docs/windows_isolation_research.md`
-  evaluates all 20 C4-I2 criteria and defers execution because no supported
-  baseline is proven on this Windows Home host.
+C4-ISO-2 isolation re-assessment (research only): `docs/windows_isolation_research_2.md`
+  corrects the Home/elevation conflation, evaluates all 20 criteria for eight candidates,
+  and DEFERs C4-I2 because criterion 1 (OS-enforced isolation proof) remains unmet.
 MOVE-1 bound batch move (user-integrated): model call -> FileAgent accepts only sandboxed
   `source_pattern` and `destination_folder` -> application expands a bounded, deterministic
   source→destination set -> immutable path/identity/hash binding -> preview of every pair ->

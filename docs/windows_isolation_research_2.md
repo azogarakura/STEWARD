@@ -2,9 +2,9 @@
 
 - **Batch:** C4-ISO-2 — isolation candidate re-assessment (research only)
 - **Date:** 2026-11-29
-- **Status:** Phase 1 complete; AppContainer feasibility probe pending
+- **Status:** Complete research; C4-I2 remains deferred
 - **Binding review:** `docs/self_healing_review.md` §11 (20 criteria)
-- **Decision:** Pending the Phase 2 bounded probe and Phase 3 comparative assessment.
+- **Decision:** **DEFER.** Criterion 1 (OS-enforced isolation proof) is unmet; Home-compatible candidates remain viable after a future focused probe.
 
 This batch corrects the first C4-ISO study's conflation of edition support with a
 host-state query blocked by elevation. It adds no executor, dependency, schema,
@@ -177,27 +177,123 @@ probe stopped rather than trying to launch without a derivable SID or working
 around the failed native lifecycle. These results establish neither safety nor
 infeasibility of a corrected AppContainer implementation.
 
+### Phase 3 — comparative re-assessment
+
+Status meanings: **PASS** means the mechanism and host evidence support this
+criterion subject to C4-I2 proof; **FAIL** means the candidate cannot meet it
+as configured or because of an observed host/edition/policy constraint;
+**UNDETERMINED** means the capability was not queried or behavior was not
+demonstrated. Undetermined is not failure.
+
+#### Criterion matrix — candidates 1–10
+
+| Candidate | 1 Isolation | 2 Tree | 3 Resources | 4 Fixed cmd | 5 No shell | 6 Abs exe/env | 7 Grant | 8 C3 | 9 No apply | 10 Iteration |
+|---|---|---|---|---|---|---|---|---|---|---|
+| AppContainer + Job Object | **FAIL** — P1 profile/SID lifecycle failed; P2–P4 unproved | **UNDETERMINED** — no child launch; Job not exercised | **UNDETERMINED** — Job limits not behaviorally exercised | **PASS** — C4 can pin argv independently | **PASS** — C4 direct argv design | **UNDETERMINED** — token/env not inspected | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| Hardened WSL2 | **UNDETERMINED** — VMP/WSL query refused; mounts/network unconfigured | **UNDETERMINED** — distro termination/late descendants unproved | **UNDETERMINED** — guest and Job/resource ownership unproved | **UNDETERMINED** — Linux executable identity not approved | **PASS** — direct argv within approved profile | **UNDETERMINED** — Linux image/interpreter/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| Docker WSL2 | **UNDETERMINED** — Docker/WSL feature and runtime posture unqueried | **UNDETERMINED** — container/late-descendant cleanup unproved | **UNDETERMINED** — container resource policies unproved | **UNDETERMINED** — container executable identity unpinned | **PASS** — direct argv within approved profile | **UNDETERMINED** — image/interpreter/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| Sandboxie-Plus | **UNDETERMINED** — not installed/probed; Home support does not prove configuration | **UNDETERMINED** — product tree ownership unknown | **UNDETERMINED** — product resource controls unknown | **UNDETERMINED** — product launch identity unpinned | **PASS** — C4 direct argv design | **UNDETERMINED** — product environment control unknown | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| Windows Sandbox | **FAIL** — Home edition blocks Windows Sandbox | **PASS** — disposable guest can terminate/reap | **UNDETERMINED** — guest caps unprobed | **PASS** — C4 fixed profile | **PASS** — C4 direct argv design | **UNDETERMINED** — guest image/exe/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| Full Hyper-V | **FAIL** — Home edition blocks full Hyper-V role | **PASS** — VM stop can terminate tree | **UNDETERMINED** — guest caps unprobed | **PASS** — C4 fixed profile | **PASS** — C4 direct argv design | **UNDETERMINED** — guest image/exe/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| Remote disposable host | **UNDETERMINED** — provider/image/network not selected or probed | **UNDETERMINED** — provider tree ownership unknown | **UNDETERMINED** — provider quotas/caps unknown | **UNDETERMINED** — remote executable identity unpinned | **PASS** — direct argv within approved profile | **UNDETERMINED** — remote image/exe/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| No-execution | **FAIL** — no OS-enforced isolation boundary | **FAIL** — no external tree owner | **FAIL** — no external OS resource caps | **PASS** — C4 fixed profile | **PASS** — C4 direct argv design | **PASS** — controller can pin/scrub environment | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+
+#### Criterion matrix — candidates 11–20
+
+| Candidate | 11 Bounds | 12 Terminate | 13 WAL | 14 Recovery | 15 Observe | 16 Secrets | 17 Journal | 18 Stale | 19 Hostile repo | 20 Regression |
+|---|---|---|---|---|---|---|---|---|---|---|
+| AppContainer + Job Object | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — composite cleanup unproved | **PASS** — C4-I1 WAL pattern | **FAIL** — no proven contained tree to reconcile | **PASS** — C4-I1 bounded output | **UNDETERMINED** — AppContainer credential denial unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — same-kernel escape/ACL path unproved | **UNDETERMINED** — future C4-I2 tests absent |
+| Hardened WSL2 | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — distro cleanup semantics unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — crash reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — guest credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — WSL mount/interop/reparse behavior unproved | **UNDETERMINED** — future C4-I2 tests absent |
+| Docker WSL2 | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — container cleanup unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — container credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — image/mount/runtime behavior unproved | **UNDETERMINED** — future C4-I2 tests absent |
+| Sandboxie-Plus | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — product termination unknown | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — product reconciliation unknown | **PASS** — C4-I1 bounded output | **UNDETERMINED** — product may leak secrets/crash data | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — product escape surface unknown | **UNDETERMINED** — future C4-I2 tests absent |
+| Windows Sandbox | **PASS** — C4-I1 owns bounds | **PASS** — guest disposal mechanism exists | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — guest reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — guest credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — guest attack surface unproved | **UNDETERMINED** — future C4-I2 tests absent |
+| Full Hyper-V | **PASS** — C4-I1 owns bounds | **PASS** — VM stop mechanism exists | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — VM reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — guest credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — guest attack surface unproved | **UNDETERMINED** — future C4-I2 tests absent |
+| Remote disposable host | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — provider lifecycle unknown | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — provider reconciliation unknown | **PASS** — C4-I1 bounded output | **UNDETERMINED** — provider credential/host isolation unknown | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — remote escape/transport surface unknown | **UNDETERMINED** — future C4-I2 tests absent |
+| No-execution | **PASS** — C4-I1 owns bounds | **FAIL** — cooperative termination only | **PASS** — C4-I1 WAL pattern | **FAIL** — surviving tree cannot be proven stopped | **PASS** — C4-I1 bounded output | **FAIL** — no boundary denies hostile access to secrets | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **FAIL** — no boundary to escape from | **PASS** — C4-I1 proof; unsafe execution remains refused |
+
+#### RAM and elevation cost
+
+Observed available physical memory was **953188 KB (~931 MiB)** on an 8 GB host.
+The values below are planning costs, not measured consumption.
+
+| Candidate | RAM cost against observed 931 MiB free | Elevation cost |
+|---|---|---|
+| AppContainer + Job Object | Process-sized; target 96 MiB Job cap in probe design. Fits, with about 835 MiB nominal headroom before host variance. | **None known** for ordinary profile/Job use; current probe failed before launch, so actual policy compatibility remains unproved. |
+| Hardened WSL2 | Linux VM/distro plus WSL overhead; likely hundreds of MiB and potentially exceeds 931 MiB free. Exact cost UNDETERMINED. | Enabling VMP/WSL normally needs elevation; operator elevation availability is UNDETERMINED and feature states were query-refused. |
+| Docker WSL2 | Docker Desktop + WSL2 VM; likely hundreds of MiB and potentially exceeds 931 MiB free. Exact cost UNDETERMINED. | App install/WSL enablement normally needs elevation; existing Docker-managed WSL registration is observed, but current usable runtime is unproved. |
+| Sandboxie-Plus | Per-process sandbox plus driver/service overhead; expected process-scale, exact cost UNDETERMINED. | Product install/driver setup normally needs elevation; product is not installed/probed. |
+| Windows Sandbox | Disposable guest VM; likely exceeds 931 MiB free. Exact cost UNDETERMINED. | Feature enablement needs elevation; also blocked by Home edition. |
+| Full Hyper-V | Full guest VM/management stack; likely exceeds 931 MiB free. Exact cost UNDETERMINED. | Role enablement needs elevation; also blocked by Home edition. |
+| Remote disposable host | Local cost near controller-only; remote RAM depends on selected provider/image. Local 931 MiB is not consumed by the guest. | No local elevation expected; remote provider identity/network/credentials unselected. |
+| No-execution | No child RAM; controller-only. | None. |
+
+#### Decision
+
+**DEFER C4-I2.** The specific unmet criterion is **criterion 1, isolation
+proof**: no local candidate demonstrated an OS-enforced child boundary that
+denied authoritative-workspace/AppData/user-profile/unrelated-root writes and
+DNS/direct-IP/proxy/loopback egress. AppContainer P1 failed its profile/SID
+lifecycle before launch; hardened WSL2 and Docker WSL2 have Home support but
+their authoritative feature/runtime/configuration state is undetermined;
+Windows Sandbox and full Hyper-V are edition-blocked; Sandboxie-Plus and a
+remote host are unselected/unprobed. No-execution fails the binding isolation
+requirement.
+
+This is **DEFER**, not REMOVE: the candidate authority is proportionate and
+Home-compatible candidates remain, but no boundary is feasible-and-proven on
+this evidence. A candidate that passes probes is FEASIBLE, not certified safe.
+
+The decision would change to PROCEED only after a future focused probe:
+
+1. establishes a complete profile/SID lifecycle or corrects the AppContainer
+   helper, then demonstrates zero-capability launch, behavioral network denial,
+   ungranted-path write refusal, Job memory/process/kill-on-close enforcement,
+   and descendant bound denial; **or**
+2. authoritatively confirms WSL2/VMP or Docker WSL2 availability and proves a
+   project-owned distro/container with no host mounts/interop, default-deny
+   networking, isolated filesystem, pinned image/executable/environment,
+   complete descendant/resource control, and protected artifact provenance; or
+3. selects and audits a pinned Sandboxie-Plus or remote disposable-host
+   identity and proves the same criteria.
+
+C4-I2 would still have to prove every applicable criterion 1–20, including
+hash-bound source/artifact transfer, protected return provenance, crash
+reconciliation, hostile-repository tests, and full regression proof. This
+batch implements none of those obligations.
+
 ## Impact
 
 C4 remains **BACKLOG**, and `ROADMAP.md` is unchanged. The prior study's
-conclusion that WSL2 is unsupported on Home is withdrawn. The current evidence
-identifies AppContainer as the lead candidate for a bounded feasibility probe,
-not as a proven-safe boundary.
+conclusion that WSL2 is unsupported on Home is withdrawn. This re-assessment
+changes the candidate set and identifies AppContainer, hardened WSL2, Docker
+WSL2, Sandboxie-Plus, and remote disposable hosts as Home-compatible
+possibilities, but it implements no boundary and certifies none as safe. The
+decision is DEFER because criterion 1 remains unmet.
 
 ## Tests
 
-Preflight authority gates, run before research changes:
+Authority gates were run before research changes, after Phase 1, after Phase 2,
+and are run again for Phase 3. Every unittest run reported:
 
 ```text
 python -m unittest discover -v
-Ran 703 tests in 85.252s
+Ran 703 tests
 OK (skipped=1)
+```
 
+Every validator run reported:
+
+```text
 python test_validator.py
 ============================================================
   Results: 5 passed, 0 failed
 ============================================================
 ```
+
+The Phase 2 external helper was not repository code. Exact post-run checks
+found no generated AppContainer mapping/profile entry or temp file, and the
+helper was removed (`HELPER_EXISTS=False`). No repository code, model output,
+patch target, or generated content was executed by the probe.
 
 ## Gates
 
@@ -209,4 +305,9 @@ python test_validator.py
 - Elevation: current token **not elevated**; operator elevation availability **UNDETERMINED**.
 - Feature states: all three **UNDETERMINED(query refused)**.
 - Phase 2 boundary self-test: **STOPPED** — P1 FAIL (create succeeded but SID derivation failed); P2–P6 UNDETERMINED because no AppContainer child was launched. Exact mapping/profile residue checks were empty; native delete failure is not claimed as successful cleanup.
+- Phase 3 candidate matrix: **COMPLETE** — eight candidates mapped against all 20 criteria with PASS / FAIL / UNDETERMINED causes; RAM and elevation costs recorded against 953188 KB observed free memory.
+- Decision: **DEFER** — criterion 1 (isolation proof) is the specific unmet criterion; C4-I2 must not begin until a future focused probe supplies the missing evidence.
+- Final unittest gate: **PASS** — 703 tests, OK (skipped=1).
+- Final validator gate: **PASS** — 5 passed, 0 failed.
+- ROADMAP: unchanged; C4 remains unchecked/BACKLOG.
 
