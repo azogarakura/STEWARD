@@ -245,7 +245,42 @@ mapping check found no residue after cleanup. No App Control or policy block was
 observed. The former error 87 was a helper parameter/lifetime defect, not a host
 or policy failure.
 
-### Phase 3 — comparative re-assessment
+### Phase 3 — C4-ISO-4 behavioral isolation proof and reclassification
+
+The corrected external helper ran the four bounded behavioral probes using only
+`ping.exe` and `cmd.exe`. The temporary helper was outside the repository and
+was removed after the run. Results are classified from observed behavior; a
+harness defect or missing demonstration is UNDETERMINED, never FAIL.
+
+| Probe | Result | Pasted evidence |
+|---|---|---|
+| 1. Restricted child launch | **PASS** | `CREATEPROCESS True raw_win32_error 0 pid 21336`; `CHILD_EXIT_CODE 0`; child reported low integrity (`S-1-16-4096`) with parent groups deny-only. |
+| 2. Zero capabilities | **PASS** | `SECURITY_CAPABILITIES=24`; AppContainer SID supplied, capability pointer NULL, capability count 0. |
+| 3. Network denial | **UNDETERMINED** | `ping.exe -n 1 127.0.0.1` launched, but output was `Unable to contact IP driver 1` and exit code was 1. This does not prove AppContainer loopback denial or any other egress class. |
+| 4. Ungranted write refusal | **PASS** | `cmd.exe` exited 1 with `Access is denied.`; target `C:\Users\WELCOME\AppData\Local\Temp\steward-c4-iso4-ungranted-20cf6dd6a3c745d58fd9bd67c80270f7.txt` did not exist afterward. |
+| 5. Job Object bounds | **PARTIAL / UNDETERMINED** | Query returned `ProcessMemoryLimit=100663296` (96 MiB), `ActiveProcessLimit=1`, flags `0x00002108`. The active-process bound was behaviorally enforced. No allowed fixed binary was used to exceed 96 MiB, so memory enforcement was not demonstrated; kill-on-close was not independently exercised against a live child. |
+| 6. Descendant bound | **PASS** | A Job child attempting to spawn `ping.exe` failed with `Not enough quota is available to process this command.` while active-process limit was 1. |
+
+The network result is a host/driver outcome, not evidence that AppContainer
+permitted or denied egress. The Job query proves the configured limits, but only
+the active-process limit was behaviorally enforced in this bounded run.
+
+Profile cleanup returned HRESULT `0x00000000`. The exact `STEWARD.C4ISO4.*`
+profile-name mapping check found no residue after cleanup. No App Control or
+policy block was observed.
+
+AppContainer is therefore **FEASIBLE** on this host as a research candidate: a
+zero-capability restricted child launched, an ungranted write was denied, and
+the active-process descendant bound was enforced. Feasible is not certified
+safe. Criterion 1 remains **UNDETERMINED** because the required DNS, direct-IP,
+proxy, and loopback egress denial was not demonstrated; memory and
+kill-on-close behavior also remain only partially demonstrated.
+
+**Reissued decision: DEFER C4-I2.** The unmet criterion is criterion 1
+(OS-enforced isolation proof), specifically authoritative egress-denial proof.
+C4-I2 must not begin merely because this candidate is feasible.
+
+### Phase 4 — comparative re-assessment
 
 Status meanings: **PASS** means the mechanism and host evidence support this
 criterion subject to C4-I2 proof; **FAIL** means the candidate cannot meet it
@@ -257,7 +292,7 @@ demonstrated. Undetermined is not failure.
 
 | Candidate | 1 Isolation | 2 Tree | 3 Resources | 4 Fixed cmd | 5 No shell | 6 Abs exe/env | 7 Grant | 8 C3 | 9 No apply | 10 Iteration |
 |---|---|---|---|---|---|---|---|---|---|---|
-| AppContainer + Job Object | **UNDETERMINED** — corrected profile create/derive/delete PASS; restricted child launch failed with Win32 error 87, so behavioral isolation is unproved | **UNDETERMINED** — no child launch; Job not exercised | **UNDETERMINED** — Job limits not behaviorally exercised | **PASS** — C4 can pin argv independently | **PASS** — C4 direct argv design | **UNDETERMINED** — token/env not inspected | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| AppContainer + Job Object | **UNDETERMINED** — restricted zero-capability child launched and ungranted write was denied, but DNS/direct-IP/proxy/loopback egress denial was not demonstrated | **PASS** — active-process limit 1 denied descendant spawn; complete tree cleanup still requires C4-I2 proof | **PARTIAL / UNDETERMINED** — 96 MiB memory limit and kill-on-close were set/queried; memory enforcement and kill-on-close behavior were not independently demonstrated | **PASS** — C4 can pin argv independently | **PASS** — C4 direct argv design | **UNDETERMINED** — token/env not inspected | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
 | Hardened WSL2 | **UNDETERMINED** — VMP/WSL query refused; mounts/network unconfigured | **UNDETERMINED** — distro termination/late descendants unproved | **UNDETERMINED** — guest and Job/resource ownership unproved | **UNDETERMINED** — Linux executable identity not approved | **PASS** — direct argv within approved profile | **UNDETERMINED** — Linux image/interpreter/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
 | Docker WSL2 | **UNDETERMINED** — Docker/WSL feature and runtime posture unqueried | **UNDETERMINED** — container/late-descendant cleanup unproved | **UNDETERMINED** — container resource policies unproved | **UNDETERMINED** — container executable identity unpinned | **PASS** — direct argv within approved profile | **UNDETERMINED** — image/interpreter/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
 | Sandboxie-Plus | **UNDETERMINED** — not installed/probed; Home support does not prove configuration | **UNDETERMINED** — product tree ownership unknown | **UNDETERMINED** — product resource controls unknown | **UNDETERMINED** — product launch identity unpinned | **PASS** — C4 direct argv design | **UNDETERMINED** — product environment control unknown | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
@@ -270,7 +305,7 @@ demonstrated. Undetermined is not failure.
 
 | Candidate | 11 Bounds | 12 Terminate | 13 WAL | 14 Recovery | 15 Observe | 16 Secrets | 17 Journal | 18 Stale | 19 Hostile repo | 20 Regression |
 |---|---|---|---|---|---|---|---|---|---|---|
-| AppContainer + Job Object | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — composite cleanup unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — no contained tree exists to reconcile | **PASS** — C4-I1 bounded output | **UNDETERMINED** — AppContainer credential denial unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — same-kernel escape/ACL path unproved | **UNDETERMINED** — future C4-I2 tests absent |
+| AppContainer + Job Object | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — kill-on-close was set/queried but live-tree termination was not independently exercised | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — kill-on-close behavior and complete-tree reconciliation remain unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — AppContainer credential denial unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — same-kernel escape/ACL path unproved | **UNDETERMINED** — future C4-I2 tests absent |
 | Hardened WSL2 | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — distro cleanup semantics unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — crash reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — guest credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — WSL mount/interop/reparse behavior unproved | **UNDETERMINED** — future C4-I2 tests absent |
 | Docker WSL2 | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — container cleanup unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — container credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — image/mount/runtime behavior unproved | **UNDETERMINED** — future C4-I2 tests absent |
 | Sandboxie-Plus | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — product termination unknown | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — product reconciliation unknown | **PASS** — C4-I1 bounded output | **UNDETERMINED** — product may leak secrets/crash data | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — product escape surface unknown | **UNDETERMINED** — future C4-I2 tests absent |
@@ -300,10 +335,11 @@ The values below are planning costs, not measured consumption.
 **DEFER C4-I2.** The specific unmet criterion is **criterion 1, isolation
 proof**: no local candidate demonstrated an OS-enforced child boundary that
 denied authoritative-workspace/AppData/user-profile/unrelated-root writes and
-DNS/direct-IP/proxy/loopback egress. The corrected AppContainer profile/SID
-lifecycle now PASSES, but the restricted child launch remains UNDETERMINED
-because `CreateProcessW` returned Win32 error 87 before a child ran; this is a
-missing probe step, not an observed host or policy refusal. Hardened WSL2 and
+DNS/direct-IP/proxy/loopback egress. The C4-ISO-4 corrected AppContainer
+profile/SID lifecycle, zero-capability restricted-child launch, ungranted-write
+refusal, and active-process descendant bound now PASS. Egress denial remains
+UNDETERMINED because `ping.exe` returned `Unable to contact IP driver 1`, not
+an authoritative AppContainer denial. Hardened WSL2 and
 Docker WSL2 have Home support but their authoritative feature/runtime/
 configuration state is undetermined; Windows Sandbox and full Hyper-V are
 edition-blocked; Sandboxie-Plus and a remote host are unselected/unprobed.

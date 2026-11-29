@@ -100,10 +100,12 @@ C4-I1 pure healing controller (not user-integrated): injected executor + injecte
   controller starts no process, applies no patch, and may only request that a
   proposal enter the existing C3 single-use exact-diff approval gate. No executor,
   sandbox, GUI wiring, or provider call exists; C4 remains BACKLOG.
-C4-ISO-3 AppContainer probe correction and reclassification (research only):
-  `docs/windows_isolation_research_2.md` proves the profile API results were HRESULT-based
-  harness artifacts, corrects profile create/SID derive/delete to PASS, and leaves AppContainer
-  criterion 1 UNDETERMINED because the restricted child did not launch; C4-I2 remains DEFERRED.
+C4-ISO-4 restricted-child launch and behavioral isolation proof (research only):
+  `docs/windows_isolation_research_2.md` corrects the AppContainer helper and proves a
+  zero-capability restricted child launches, denies an ungranted write, and enforces the
+  active-process descendant bound. Egress denial, memory enforcement, and kill-on-close
+  behavior remain undetermined, so AppContainer is FEASIBLE but not certified safe;
+  criterion 1 remains UNDETERMINED and C4-I2 remains DEFERRED.
 MOVE-1 bound batch move (user-integrated): model call -> FileAgent accepts only sandboxed
   `source_pattern` and `destination_folder` -> application expands a bounded, deterministic
   source→destination set -> immutable path/identity/hash binding -> preview of every pair ->
