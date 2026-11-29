@@ -227,7 +227,8 @@ confirmation and a verified database/key/operation-log backup set.
   (`agents/healing_controller.py`): it has no executor, no sandbox, no GUI wiring, no process
   or shell surface, and it cannot apply patches — it can only request that a proposal enter
   the existing Patch Review approval gate. Real lint/run execution stays backloged until an
-  OS-level isolation boundary is selected and proven.
+  OS-level isolation boundary is selected and proven. The latest AppContainer study corrected
+  profile/SID handling but did not establish a restricted child, so it does not change this limit.
 - Plan first produces an approval-gated plan and text-only elaboration; Patch Review is a
   separate explicit exact-diff workflow bound to the latest reviewed plan ID.
 - Scout searches a local `./rag_index/` knowledge base. Documents must be ingested through

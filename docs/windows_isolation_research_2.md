@@ -1,10 +1,10 @@
-# STEWARD — C4-ISO-2 Isolation Candidate Re-Assessment
+# STEWARD — C4-ISO-3 AppContainer Probe Correction and Reclassification
 
-- **Batch:** C4-ISO-2 — isolation candidate re-assessment (research only)
+- **Batch:** C4-ISO-3 — corrected AppContainer probe and reclassification (research only)
 - **Date:** 2026-11-29
 - **Status:** Complete research; C4-I2 remains deferred
 - **Binding review:** `docs/self_healing_review.md` §11 (20 criteria)
-- **Decision:** **DEFER.** Criterion 1 (OS-enforced isolation proof) is unmet; Home-compatible candidates remain viable after a future focused probe.
+- **Decision:** **DEFER.** Criterion 1 (OS-enforced isolation proof) is UNDETERMINED; AppContainer profile handling is corrected to PASS, but no restricted child behavior was established.
 
 This batch corrects the first C4-ISO study's conflation of edition support with a
 host-state query blocked by elevation. It adds no executor, dependency, schema,
@@ -191,7 +191,7 @@ demonstrated. Undetermined is not failure.
 
 | Candidate | 1 Isolation | 2 Tree | 3 Resources | 4 Fixed cmd | 5 No shell | 6 Abs exe/env | 7 Grant | 8 C3 | 9 No apply | 10 Iteration |
 |---|---|---|---|---|---|---|---|---|---|---|
-| AppContainer + Job Object | **FAIL** — P1 profile/SID lifecycle failed; P2–P4 unproved | **UNDETERMINED** — no child launch; Job not exercised | **UNDETERMINED** — Job limits not behaviorally exercised | **PASS** — C4 can pin argv independently | **PASS** — C4 direct argv design | **UNDETERMINED** — token/env not inspected | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
+| AppContainer + Job Object | **UNDETERMINED** — corrected profile create/derive/delete PASS; restricted child launch failed with Win32 error 87, so behavioral isolation is unproved | **UNDETERMINED** — no child launch; Job not exercised | **UNDETERMINED** — Job limits not behaviorally exercised | **PASS** — C4 can pin argv independently | **PASS** — C4 direct argv design | **UNDETERMINED** — token/env not inspected | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
 | Hardened WSL2 | **UNDETERMINED** — VMP/WSL query refused; mounts/network unconfigured | **UNDETERMINED** — distro termination/late descendants unproved | **UNDETERMINED** — guest and Job/resource ownership unproved | **UNDETERMINED** — Linux executable identity not approved | **PASS** — direct argv within approved profile | **UNDETERMINED** — Linux image/interpreter/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
 | Docker WSL2 | **UNDETERMINED** — Docker/WSL feature and runtime posture unqueried | **UNDETERMINED** — container/late-descendant cleanup unproved | **UNDETERMINED** — container resource policies unproved | **UNDETERMINED** — container executable identity unpinned | **PASS** — direct argv within approved profile | **UNDETERMINED** — image/interpreter/env unpinned | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
 | Sandboxie-Plus | **UNDETERMINED** — not installed/probed; Home support does not prove configuration | **UNDETERMINED** — product tree ownership unknown | **UNDETERMINED** — product resource controls unknown | **UNDETERMINED** — product launch identity unpinned | **PASS** — C4 direct argv design | **UNDETERMINED** — product environment control unknown | **PASS** — C4-I1 grant contract | **PASS** — C4-I1 proposal-only path | **PASS** — C4-I1 spy proof exists | **PASS** — C4-I1 bound proof exists |
@@ -204,7 +204,7 @@ demonstrated. Undetermined is not failure.
 
 | Candidate | 11 Bounds | 12 Terminate | 13 WAL | 14 Recovery | 15 Observe | 16 Secrets | 17 Journal | 18 Stale | 19 Hostile repo | 20 Regression |
 |---|---|---|---|---|---|---|---|---|---|---|
-| AppContainer + Job Object | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — composite cleanup unproved | **PASS** — C4-I1 WAL pattern | **FAIL** — no proven contained tree to reconcile | **PASS** — C4-I1 bounded output | **UNDETERMINED** — AppContainer credential denial unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — same-kernel escape/ACL path unproved | **UNDETERMINED** — future C4-I2 tests absent |
+| AppContainer + Job Object | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — composite cleanup unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — no contained tree exists to reconcile | **PASS** — C4-I1 bounded output | **UNDETERMINED** — AppContainer credential denial unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — same-kernel escape/ACL path unproved | **UNDETERMINED** — future C4-I2 tests absent |
 | Hardened WSL2 | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — distro cleanup semantics unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — crash reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — guest credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — WSL mount/interop/reparse behavior unproved | **UNDETERMINED** — future C4-I2 tests absent |
 | Docker WSL2 | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — container cleanup unproved | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — reconciliation unproved | **PASS** — C4-I1 bounded output | **UNDETERMINED** — container credential isolation unproved | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — image/mount/runtime behavior unproved | **UNDETERMINED** — future C4-I2 tests absent |
 | Sandboxie-Plus | **PASS** — C4-I1 owns bounds | **UNDETERMINED** — product termination unknown | **PASS** — C4-I1 WAL pattern | **UNDETERMINED** — product reconciliation unknown | **PASS** — C4-I1 bounded output | **UNDETERMINED** — product may leak secrets/crash data | **PASS** — C4-I1 bounded journal | **PASS** — C4-I1 grant/epoch checks | **UNDETERMINED** — product escape surface unknown | **UNDETERMINED** — future C4-I2 tests absent |
@@ -234,12 +234,14 @@ The values below are planning costs, not measured consumption.
 **DEFER C4-I2.** The specific unmet criterion is **criterion 1, isolation
 proof**: no local candidate demonstrated an OS-enforced child boundary that
 denied authoritative-workspace/AppData/user-profile/unrelated-root writes and
-DNS/direct-IP/proxy/loopback egress. AppContainer P1 failed its profile/SID
-lifecycle before launch; hardened WSL2 and Docker WSL2 have Home support but
-their authoritative feature/runtime/configuration state is undetermined;
-Windows Sandbox and full Hyper-V are edition-blocked; Sandboxie-Plus and a
-remote host are unselected/unprobed. No-execution fails the binding isolation
-requirement.
+DNS/direct-IP/proxy/loopback egress. The corrected AppContainer profile/SID
+lifecycle now PASSES, but the restricted child launch remains UNDETERMINED
+because `CreateProcessW` returned Win32 error 87 before a child ran; this is a
+missing probe step, not an observed host or policy refusal. Hardened WSL2 and
+Docker WSL2 have Home support but their authoritative feature/runtime/
+configuration state is undetermined; Windows Sandbox and full Hyper-V are
+edition-blocked; Sandboxie-Plus and a remote host are unselected/unprobed.
+No-execution fails the binding isolation requirement.
 
 This is **DEFER**, not REMOVE: the candidate authority is proportionate and
 Home-compatible candidates remain, but no boundary is feasible-and-proven on
@@ -247,8 +249,8 @@ this evidence. A candidate that passes probes is FEASIBLE, not certified safe.
 
 The decision would change to PROCEED only after a future focused probe:
 
-1. establishes a complete profile/SID lifecycle or corrects the AppContainer
-   helper, then demonstrates zero-capability launch, behavioral network denial,
+1. completes the corrected AppContainer helper's restricted-child launch and
+   demonstrates zero-capability launch, behavioral network denial,
    ungranted-path write refusal, Job memory/process/kill-on-close enforcement,
    and descendant bound denial; **or**
 2. authoritatively confirms WSL2/VMP or Docker WSL2 availability and proves a
@@ -292,10 +294,10 @@ python test_validator.py
 ============================================================
 ```
 
-The Phase 2 external helper was not repository code. Exact post-run checks
-found no generated AppContainer mapping/profile entry or temp file, and the
-helper was removed (`HELPER_EXISTS=False`). No repository code, model output,
-patch target, or generated content was executed by the probe.
+The corrected Phase 2 external helper was not repository code. The profile
+was deleted successfully (HRESULT 0x00000000), and the helper was removed
+(`HELPER_EXISTS=False`). No repository code, model output, patch target, or
+generated content was executed by the probe.
 
 ## Gates
 
@@ -306,9 +308,9 @@ patch target, or generated content was executed by the probe.
 - `python test_validator.py`: **PASS** — 5 passed, 0 failed.
 - Elevation: current token **not elevated**; operator elevation availability **UNDETERMINED**.
 - Feature states: all three **UNDETERMINED(query refused)**.
-- Phase 2 boundary self-test: **STOPPED** — P1 FAIL (create succeeded but SID derivation failed); P2–P6 UNDETERMINED because no AppContainer child was launched. Exact mapping/profile residue checks were empty; native delete failure is not claimed as successful cleanup.
+- Phase 2 corrected boundary self-test: **PARTIAL** — P1 PASS (profile create/SID derive/delete each HRESULT 0x00000000); P2–P6 UNDETERMINED because `CreateProcessW` returned Win32 error 87 before a restricted child launched. The profile was deleted successfully and the external helper was removed.
 - Phase 3 candidate matrix: **COMPLETE** — eight candidates mapped against all 20 criteria with PASS / FAIL / UNDETERMINED causes; RAM and elevation costs recorded against 953188 KB observed free memory.
-- Decision: **DEFER** — criterion 1 (isolation proof) is the specific unmet criterion; C4-I2 must not begin until a future focused probe supplies the missing evidence.
+- Decision: **DEFER** — criterion 1 (isolation proof) remains UNDETERMINED for AppContainer because the restricted-child behavior is missing; C4-I2 must not begin until a focused probe supplies that evidence.
 - Final unittest gate: **PASS** — 703 tests, OK (skipped=1).
 - Final validator gate: **PASS** — 5 passed, 0 failed.
 - ROADMAP: unchanged; C4 remains unchecked/BACKLOG.
