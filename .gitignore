@@ -34,6 +34,8 @@ rag_index/
 Incoming/
 Sorted/
 *.log
+*.lock
+*.key
 
 # ==========================================
 # 💻 OS & IDE Files
