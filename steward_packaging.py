@@ -41,6 +41,9 @@ FORBIDDEN_DIRECTORIES = frozenset({
 
 FORBIDDEN_PATTERNS = (
     "*.log",
+    "*.lock",
+    "*.key",
+    "*.db",
     "test_*.py",
     "*_test.py",
 )

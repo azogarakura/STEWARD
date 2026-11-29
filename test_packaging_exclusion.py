@@ -19,6 +19,7 @@ class PackagingExclusionTests(unittest.TestCase):
             "steward.db",
             ".env",
             "steward_operations.json",
+            "steward_operations.json.lock",
             "journal.jsonl",
             "steward_journal.jsonl",
             "Incoming/file.txt",
@@ -29,6 +30,9 @@ class PackagingExclusionTests(unittest.TestCase):
             "patches/change.patch",
             "c3_backups/backup.db",
             "application.log",
+            "database.db",
+            "credential.key",
+            "journal.lock",
             "test_provider.py",
             "provider_test.py",
         ]

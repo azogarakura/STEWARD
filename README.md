@@ -185,7 +185,7 @@ Uninstall removes the installed application directory but **preserves** the user
 python -m unittest discover -v
 python test_validator.py
 ```
-702 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
+703 unit tests covering sandbox enforcement, plan approval, router failover (including persistent
 HTTP 404 accounting), undo/redo, credential rotation/recovery, migration safety, daemon
 concurrency, generation-safe scheduled scans, bounded Cortex memory, provider-backed text-only
 Syntax, bounded consented image analysis, streaming time-to-first-token measurement, document RAG, bounded read-only code indexing/retrieval
@@ -231,7 +231,12 @@ confirmation and a verified database/key/operation-log backup set.
 - Plan first produces an approval-gated plan and text-only elaboration; Patch Review is a
   separate explicit exact-diff workflow bound to the latest reviewed plan ID.
 - Scout searches a local `./rag_index/` knowledge base. Documents must be ingested through
-  the RAG API; the first production search may download ChromaDB's MiniLM embedding model.
+  the RAG API. ChromaDB's MiniLM embedding model is **not bundled** with the installer; the
+  first run downloads it to the user cache, so the installer requires network access on first
+  use even though installation itself performs no network access.
+- Sequential, non-overlapping `batch_move` or cleanup calls in one plan partially apply: the
+  second call's whole-plan re-verification sees the first call's completed mutations as drift
+  and refuses. This behavior is fail-closed and journaled; it remains a documented limitation.
 - Code context retrieves symbol-sized semantic snippets and statically derived import/call
   dependency context. Graph resolution is a name-based approximation: dynamic imports, aliases,
   ambiguous symbols, and runtime dependency behavior are not resolved. The local

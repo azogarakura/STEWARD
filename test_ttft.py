@@ -95,11 +95,10 @@ class StreamingTTFTTests(unittest.TestCase):
 
 class TTFTCopyMigrationTests(unittest.TestCase):
     def test_provider_list_renders_null_ttft_as_unavailable(self):
-        with open(os.path.join(os.path.dirname(__file__), "gui", "settings_tab.py"), encoding="utf-8") as handle:
-            source = handle.read()
-        self.assertIn('else "unavailable"', source)
-        self.assertNotIn("Nonems", source)
-        self.assertNotIn("time-to-first-token {p.get('ttft_ms')}ms", source)
+        from gui.settings_tab import SettingsTab
+
+        self.assertEqual(SettingsTab._format_ttft_display(123), "123ms")
+        self.assertEqual(SettingsTab._format_ttft_display(None), "unavailable")
 
     def test_additive_migration_is_idempotent_and_preserves_existing_data(self):
         with tempfile.TemporaryDirectory() as temporary:
