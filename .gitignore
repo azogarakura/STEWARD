@@ -47,3 +47,9 @@ Thumbs.db
 secret.key
 steward.db
 *.db
+
+# Local agent configuration and internal working documents
+.clinerules
+.clineignore
+rules.yaml
+PLAN.md
